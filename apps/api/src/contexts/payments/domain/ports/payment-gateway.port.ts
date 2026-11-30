@@ -25,10 +25,13 @@ export interface CheckTransactionResult {
   raw?: unknown;
 }
 
+/** closed = ABA will no longer accept payment for it; not_found = ABA has no such transaction */
+export type CloseTransactionResult = 'closed' | 'not_found';
+
 export interface PaymentGateway {
   createQr(input: CreateQrInput): Promise<CreateQrResult>;
   checkTransaction(tranId: string): Promise<CheckTransactionResult>;
-  closeTransaction(tranId: string): Promise<void>;
+  closeTransaction(tranId: string): Promise<CloseTransactionResult>;
   refund?(tranId: string, amount: number, currency: Currency): Promise<void>;
 }
 

@@ -2,6 +2,7 @@ export * from './commands/create-payment.command';
 export * from './commands/confirm-payment.command';
 export * from './commands/expire-payment.command';
 export * from './commands/cancel-payment.command';
+export * from './commands/close-aba-transaction.command';
 export * from './commands/fail-payment.command';
 export * from './commands/probe-payment.command';
 export * from './commands/record-dispense.command';

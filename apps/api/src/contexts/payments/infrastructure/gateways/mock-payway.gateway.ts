@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   CheckTransactionResult,
+  CloseTransactionResult,
   CreateQrInput,
   CreateQrResult,
   DuplicateTranIdError,
@@ -67,8 +68,8 @@ export class MockPayWayGateway implements PaymentGateway {
     };
   }
 
-  async closeTransaction(_tranId: string): Promise<void> {
-    // Mock close
+  async closeTransaction(_tranId: string): Promise<CloseTransactionResult> {
+    return 'closed';
   }
 
   async refund(_tranId: string, _amount: number): Promise<void> {

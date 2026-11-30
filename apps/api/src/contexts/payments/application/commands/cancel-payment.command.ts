@@ -3,7 +3,6 @@ import { Clock, ConflictError } from '../../../../shared-kernel';
 import { UnitOfWork } from '../../../../platform/database/unit-of-work';
 import { OutboxService } from '../../../../platform/outbox/outbox.service';
 import { PaymentRepository } from '../../domain/ports/payment.repository';
-import { PaymentGateway } from '../../domain/ports/payment-gateway.port';
 
 export class CancelPaymentCommand {
   constructor(
@@ -20,7 +19,6 @@ export class CancelPaymentHandler {
 
   constructor(
     @Inject('PaymentRepository') private readonly repo: PaymentRepository,
-    @Inject('PaymentGateway') private readonly gateway: PaymentGateway,
     @Inject(UnitOfWork) private readonly uow: UnitOfWork,
     @Inject(OutboxService) private readonly outbox: OutboxService,
     @Inject('Clock') private readonly clock: Clock,
@@ -52,7 +50,6 @@ export class CancelPaymentHandler {
       },
       { retryOn: [ConflictError], attempts: 3 },
     );
-
-    await this.gateway.closeTransaction(payment.tranId).catch(() => {});
+    // The ABA close-transaction runs from the PaymentCancelled event (AbaCloseHandlers, with retries)
   }
 }
