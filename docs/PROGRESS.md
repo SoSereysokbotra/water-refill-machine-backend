@@ -11,7 +11,7 @@
 |---|---|
 | **Current phase** | **Phase 3.5: Early pilot 🟦** (laptop pilot running; ESP32 payment check passed 2026-11-17; weekly log open). Phase 3 needs STM32-reboot + 2 h offline check |
 | **Next action** | Keep the pilot running; weekly pilot notes. Parallel: Telegram check, ABA questions, STM32 UART |
-| **Last updated** | 2026-11-20 by Claude |
+| **Last updated** | 2026-11-30 by Claude |
 | **Last commit** | `15c0467` (merge of `feat/phase-3.5-pilot`) |
 
 ### Before Phase 0 (prototype, already working)
@@ -124,7 +124,7 @@ Things an AI agent can't do. A person does them, then ticks the box.
 
 | Item | Phase | Who | Status |
 |---|---|---|---|
-| Send ABA the 8 questions (plan §F3) | 0 | Backend developer | ⬜ |
+| Send ABA the 8 questions (plan §F3) | 0 | Backend developer | ✅ answered 2026-11-30 |
 | STM32 developer confirms UART contract C3 + fault codes C8 (questions 9–10 in §F3) | 0 | Hardware developer | ⬜ |
 | Hardware developer reviews 📝 draft docs and fills in TBD (STM32 model, pins, prices) | 0 | Hardware developer | ⬜ |
 | Enable branch protection on `main` | 0 | Backend developer | ⬜ |
@@ -182,6 +182,26 @@ Add a new note at the top at the end of every session.
 **Needs from a person**
 - … / None
 ```
+
+---
+
+### 2026-11-30: ABA answers + close-transaction + ESP32 second Wi-Fi (Claude) — on `feat/close-aba-transaction`
+
+**Done this session**
+- ABA answered the 8 Phase 0 questions (recorded in plan C10.5; F3 marked answered).
+- **Close-transaction** now runs from the `PaymentCancelled`/`PaymentExpired` outbox events (`CloseAbaTransactionHandler` + `AbaCloseHandlers`, outbox retries on ABA outages) instead of one silent inline attempt; ABA's `status.code` is checked (HTTP is 200 even on errors); a transaction ABA already shows as paid is never closed. Sandbox-verified on the pilot with the real ESP32: superseded QR → `ABA close-transaction ...: closed`, second QR paid → DISPENSED.
+- ESP32 firmware **v0.5.2**: optional second network (`WIFI_SSID_2`/`WIFI_PASSWORD_2`, `WiFiMulti`). ESP32 now on `KIT_Dormitory`.
+- Docker containers had disappeared (data volumes intact): pilot + dev infra recreated, data checked (2 payments, 1 user, 2 machines).
+- Full suite 37 files / 258 tests green; depcruise clean.
+
+**Not finished / next steps**
+1. Ask ABA for the refund RSA public key + enable refunds → automatic refunds (`REFUND_MODE=auto`).
+2. Set up the daily pilot backup (`readmePhase3_5-laptop.md` Part D) — no backup exists yet.
+3. Phase 9 prep on the PC.
+
+**Known issues**
+- Payments sweep logs an *error* "optimistic lock failed" when a cancel races the sweep (handled correctly; should be a warning).
+- User still to confirm what the ABA app showed when paying the closed QR.
 
 ---
 
