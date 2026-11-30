@@ -190,6 +190,20 @@ Add a new note at the top at the end of every session.
 
 ---
 
+### 2026-11-30: Dashboard redesign (Claude) — on `feat/dashboard-redesign`
+
+**Done this session**
+- New clean design: light sidebar (sections, badge counts, user menu, mobile drawer), Inter font, one blue accent, soft status badges with plain-language labels, toasts instead of banners, proper confirm dialogs instead of `window.confirm`, skeleton loading, empty states. Shared pieces in `apps/dashboard/src/components/ui.tsx`, frame in `app-shell.tsx`, labels/money/dates in `lib/format.ts`, 14-day revenue chart in `daily-bars.tsx`.
+- Role-aware: navigation, pages and buttons follow the API roles (viewer / operator / admin); the overview no longer fails for viewers.
+- Money typed in major units (0.15 USD / 1000 KHR), converted to minor units on save.
+- **Bugs fixed (existing dashboard):** price update never worked (API needs `currency`, 400 before); one-time machine password never shown (API returns `credentials` / the credentials directly); alerts showed JSON of a non-existent field (now `message`, `count`, `lastSeenAt`); payment search read `amountMinor` and `{ data }` (API: `amount`, no wrapper); audit log read `createdAt` (API: `at`) and showed user IDs (now names); user enable/disable used `active` (API: `enabled`).
+- Checked in a real browser against the pilot (13 screenshots, desktop + phone); lint, typecheck, 4 dashboard tests, production build green.
+
+**Known issues**
+- `GET /v1/payments/:tranId` answers without the `{ data }` wrapper (other endpoints have it); the dashboard handles both. No payments list endpoint (search by ID only).
+
+---
+
 ### 2026-11-30: ABA circuit breaker + nightly ABA reconciliation (Claude) — on `feat/aba-breaker-reconciliation`
 
 **Done this session**
