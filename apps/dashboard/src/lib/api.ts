@@ -3,8 +3,12 @@ export interface User {
   email: string;
   name: string;
   role: 'admin' | 'operator' | 'viewer';
-  totpEnabled: boolean;
+  totpEnabled?: boolean;
+  enabled?: boolean;
+  createdAt?: string;
 }
+
+export type Role = User['role'];
 
 export interface SalesSummaryItem {
   currency: 'USD' | 'KHR';
@@ -107,10 +111,15 @@ export interface AlertItem {
   type: string;
   severity: 'critical' | 'warning' | 'info';
   status: 'active' | 'acknowledged' | 'resolved';
-  machineId: string;
-  data: Record<string, unknown>;
+  machineId: string | null;
+  message: string;
+  /** how often the same problem happened (merged into this alert) */
+  count: number;
+  lastSeenAt: string;
   createdAt: string;
+  acknowledgedBy: string | null;
   acknowledgedAt: string | null;
+  resolvedBy: string | null;
   resolvedAt: string | null;
 }
 
@@ -130,22 +139,35 @@ export interface MachineItem {
   createdAt: string;
 }
 
+/** GET /v1/payments/:tranId (amount in major units, e.g. 0.15 USD) */
 export interface PaymentDetail {
   tranId: string;
   machineId: string;
-  amountMinor: number;
-  currency: string;
-  volumeMl: number;
   status: string;
+  volumeMl: number;
+  amount: number;
+  currency: string;
+  expiresAt: string;
   paidAt: string | null;
-  refundedAmountMinor: number | null;
-  events?: Array<{
-    id: string;
-    fromStatus: string;
-    toStatus: string;
-    reason: string | null;
-    at: string;
-  }>;
+}
+
+export interface AuditLogRow {
+  id: string;
+  actorId: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  before: unknown;
+  after: unknown;
+  reason: string | null;
+  at: string;
+}
+
+/** One-time MQTT login of a machine (shown once, never stored by the backend) */
+export interface MqttCredentials {
+  username: string;
+  password: string;
+  brokerSetup: string[];
 }
 
 const API_BASE = '/v1';
@@ -257,7 +279,7 @@ export const api = {
     currency: 'USD' | 'KHR';
     prices: { 500: number; 750: number; 1000: number };
   }) {
-    return request<{ data: { machine: MachineItem; mqttCredentials: { username: string; password: string } } }>(
+    return request<{ data: { machine: MachineItem; credentials: MqttCredentials } }>(
       '/machines',
       {
         method: 'POST',
@@ -265,13 +287,15 @@ export const api = {
       },
     );
   },
+  /** prices in minor units; the API requires the machine's currency too */
   async updatePrices(
     id: string,
+    currency: string,
     prices: { 500: number; 750: number; 1000: number },
   ) {
     return request<{ data: MachineItem }>(`/machines/${id}/prices`, {
       method: 'PUT',
-      body: JSON.stringify({ prices }),
+      body: JSON.stringify({ currency, prices }),
     });
   },
   async toggleMachine(id: string, enabled: boolean) {
@@ -281,7 +305,7 @@ export const api = {
     });
   },
   async rotateCredentials(id: string) {
-    return request<{ data: { mqttCredentials: { username: string; password: string } } }>(
+    return request<{ data: MqttCredentials }>(
       `/machines/${id}/rotate-credentials`,
       { method: 'POST' },
     );
@@ -331,8 +355,10 @@ export const api = {
   },
 
   // Payments
-  async getPayment(tranId: string) {
-    return request<{ data: PaymentDetail }>(`/payments/${tranId}`);
+  /** Note: this endpoint answers with the payment itself (no { data } wrapper) */
+  async getPayment(tranId: string): Promise<PaymentDetail> {
+    const res = await request<PaymentDetail | { data: PaymentDetail }>(`/payments/${encodeURIComponent(tranId)}`);
+    return 'data' in res ? res.data : res;
   },
   async resolveUnknownDispense(
     tranId: string,
@@ -366,7 +392,7 @@ export const api = {
       body: JSON.stringify(body),
     });
   },
-  async updateUser(id: string, body: { role?: 'admin' | 'operator' | 'viewer'; active?: boolean }) {
+  async updateUser(id: string, body: { role?: 'admin' | 'operator' | 'viewer'; enabled?: boolean }) {
     return request<{ data: User }>(`/users/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
@@ -376,6 +402,6 @@ export const api = {
     const q = new URLSearchParams();
     if (params.entityType) q.set('entityType', params.entityType);
     if (params.limit) q.set('limit', String(params.limit));
-    return request<{ data: unknown[] }>(`/audit-logs?${q.toString()}`);
+    return request<{ data: AuditLogRow[] }>(`/audit-logs?${q.toString()}`);
   },
 };

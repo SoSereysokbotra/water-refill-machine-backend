@@ -3,6 +3,7 @@ import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  devIndicators: false,
   // Docker image (apps/dashboard/Dockerfile): self-contained server in .next/standalone
   output: 'standalone',
   outputFileTracingRoot: path.join(__dirname, '../..'),

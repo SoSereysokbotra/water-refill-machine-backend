@@ -1,340 +1,203 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
-import { DashboardShell } from '../../components/dashboard-shell';
-import { api, User } from '../../lib/api';
+import React, { useCallback, useState } from 'react';
+import { History, Plus, Users as UsersIcon } from 'lucide-react';
+import { AppShell, RefreshButton, usePolling, useSession } from '../../components/app-shell';
 import {
-  CheckCircle2,
-  FileText,
-  Plus,
-} from 'lucide-react';
+  Badge, Button, Card, EmptyState, Field, FormModal, Input, Mono, Notice, PageHeader, Segmented, Select, Table, TableSkeleton,
+  Td, Th, Tr, errorText, useConfirm, useToast,
+} from '../../components/ui';
+import { api, AuditLogRow, Role, User } from '../../lib/api';
+import { auditAction, dateTime, ROLE_LABEL, timeAgo } from '../../lib/format';
 
-interface AuditLogRow {
-  id: string;
-  actorId: string;
-  action: string;
-  entityType: string;
-  entityId: string;
-  reason: string | null;
-  createdAt: string;
-  before: unknown;
-  after: unknown;
-}
+const ROLE_HELP: Record<Role, string> = {
+  viewer: 'Sees overview, machines and reports',
+  operator: 'Also handles alerts, payments and claims refunds',
+  admin: 'Full access: prices, refunds, users',
+};
 
-export default function UsersPage() {
-  const [users, setUsers] = useState<User[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AuditLogRow[]>([]);
-  const [showCreateModal, setShowCreateModal] = useState(false);
+function UsersPage() {
+  const { user: me } = useSession();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const [tab, setTab] = useState<'users' | 'activity'>('users');
+  const [users, setUsers] = useState<User[] | null>(null);
+  const [logs, setLogs] = useState<AuditLogRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'operator' as Role });
+  const [busy, setBusy] = useState(false);
 
-  const [createForm, setCreateForm] = useState({
-    email: '',
-    name: '',
-    password: '',
-    role: 'operator' as 'admin' | 'operator' | 'viewer',
-  });
-
-  const loadData = useCallback(async () => {
+  const load = useCallback(async () => {
     try {
+      const [u, l] = await Promise.all([api.listUsers(), api.listAuditLogs({ limit: 100 })]);
+      setUsers(u.data);
+      setLogs(l.data);
       setError(null);
-      const [usersRes, logsRes] = await Promise.all([
-        api.listUsers().catch(() => ({ data: [] })),
-        api.listAuditLogs({ limit: 50 }).catch(() => ({ data: [] })),
-      ]);
-      setUsers(usersRes.data);
-      setAuditLogs(logsRes.data as AuditLogRow[]);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
+    } catch (e) {
+      setError(errorText(e));
     }
   }, []);
+  const poll = usePolling(load, [], 30_000);
 
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
+  const names = new Map((users ?? []).map((u) => [u.id, u.name]));
+  const who = (id: string) => (id === me.id ? 'You' : names.get(id) ?? (id === 'system' ? 'System' : id.startsWith('usr-admin-key') ? 'Admin key' : 'Unknown user'));
 
-  const handleCreateSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsSubmitting(true);
-    setError(null);
+  const add = async () => {
+    setBusy(true);
     try {
-      await api.createUser(createForm);
-      setSuccessMsg(`User ${createForm.email} created.`);
-      setShowCreateModal(false);
-      setCreateForm({ email: '', name: '', password: '', role: 'operator' });
-      await loadData();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
+      await api.createUser({ ...form, email: form.email.trim(), name: form.name.trim() });
+      toast.success(`${form.name} can now sign in.`);
+      setAddOpen(false);
+      setForm({ name: '', email: '', password: '', role: 'operator' });
+      await load();
+    } catch (e) {
+      toast.error(errorText(e));
     } finally {
-      setIsSubmitting(false);
+      setBusy(false);
     }
   };
 
-  const handleRoleChange = async (user: User, newRole: 'admin' | 'operator' | 'viewer') => {
+  const changeRole = async (u: User, role: Role) => {
+    if (!(await confirm({ title: `Make ${u.name} ${ROLE_LABEL[role].toLowerCase()}?`, description: ROLE_HELP[role], confirmLabel: 'Change role' }))) return;
     try {
-      await api.updateUser(user.id, { role: newRole });
-      setSuccessMsg(`Updated ${user.email} role to ${newRole}.`);
-      await loadData();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
+      await api.updateUser(u.id, { role });
+      toast.success(`${u.name} is now ${ROLE_LABEL[role].toLowerCase()}.`);
+      await load();
+    } catch (e) {
+      toast.error(errorText(e));
+    }
+  };
+
+  const toggle = async (u: User) => {
+    const enable = u.enabled === false;
+    if (!(await confirm({ title: `${enable ? 'Enable' : 'Disable'} ${u.name}?`, description: enable ? 'They can sign in again.' : 'They are signed out and cannot sign in.', confirmLabel: enable ? 'Enable' : 'Disable', danger: !enable }))) return;
+    try {
+      await api.updateUser(u.id, { enabled: enable });
+      toast.success(`${u.name} ${enable ? 'enabled' : 'disabled'}.`);
+      await load();
+    } catch (e) {
+      toast.error(errorText(e));
     }
   };
 
   return (
-    <DashboardShell onRefresh={loadData}>
-      <div className="space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Identity, Users & Audit Logs</h1>
-            <p className="text-sm text-slate-500 mt-1">
-              Role-Based Access Control (RBAC), multi-factor authentication status, and tamper-evident audit logs.
-            </p>
-          </div>
+    <>
+      <PageHeader
+        title="Users"
+        description="Who can sign in, what they may do, and what they did."
+        actions={
+          <>
+            <RefreshButton {...poll} onRefresh={poll.refresh} />
+            <Button variant="primary" icon={Plus} onClick={() => setAddOpen(true)}>Add user</Button>
+          </>
+        }
+      />
 
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="flex items-center space-x-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors self-start sm:self-auto"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Create User</span>
-          </button>
-        </div>
+      <div className="mb-4">
+        <Segmented value={tab} onChange={setTab} options={[{ value: 'users', label: 'Users', count: users?.length }, { value: 'activity', label: 'Activity' }]} />
+      </div>
 
-        {error && (
-          <div className="p-4 bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg flex items-center justify-between">
-            <span>{error}</span>
-            <button onClick={() => setError(null)} className="text-xs font-bold text-red-600 hover:underline">
-              Dismiss
-            </button>
-          </div>
-        )}
+      {error && <div className="mb-4"><Notice tone="red" title="Could not load users">{error}</Notice></div>}
 
-        {successMsg && (
-          <div className="p-4 bg-green-50 border border-green-200 text-green-700 text-sm rounded-lg flex items-center justify-between">
-            <span className="flex items-center">
-              <CheckCircle2 className="w-4 h-4 mr-2 text-green-600" />
-              {successMsg}
-            </span>
-            <button onClick={() => setSuccessMsg(null)} className="text-xs font-bold text-green-600 hover:underline">
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        {/* Users Table */}
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-            <h3 className="font-semibold text-slate-800 text-sm">Authorized Operators</h3>
-            <span className="text-xs text-slate-400">{users.length} registered</span>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+      {tab === 'users' ? (
+        <Card>
+          {!users ? (
+            <TableSkeleton />
+          ) : users.length === 0 ? (
+            <EmptyState icon={UsersIcon} title="No users" />
+          ) : (
+            <Table>
               <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase tracking-wider">
-                  <th className="py-3 px-4">Name & Email</th>
-                  <th className="py-3 px-4">Role</th>
-                  <th className="py-3 px-4">2FA / TOTP</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
-                </tr>
+                <tr><Th>Name</Th><Th>Role</Th><Th>Sign-in</Th><Th align="right" /></tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 text-slate-700">
-                {users.map((u) => (
-                  <tr key={u.id} className="hover:bg-slate-50/80">
-                    <td className="py-3.5 px-4">
-                      <div className="font-semibold text-slate-900">{u.name}</div>
-                      <div className="text-slate-400 font-mono mt-0.5">{u.email}</div>
-                    </td>
-
-                    <td className="py-3.5 px-4">
-                      <span
-                        className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                          u.role === 'admin'
-                            ? 'bg-purple-100 text-purple-800 border border-purple-200'
-                            : u.role === 'operator'
-                            ? 'bg-blue-100 text-blue-800 border border-blue-200'
-                            : 'bg-slate-100 text-slate-700 border border-slate-200'
-                        }`}
-                      >
-                        {u.role}
-                      </span>
-                    </td>
-
-                    <td className="py-3.5 px-4">
-                      {u.totpEnabled ? (
-                        <span className="text-green-700 font-medium flex items-center">
-                          <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Enabled
-                        </span>
-                      ) : (
-                        <span className="text-slate-400">Disabled</span>
-                      )}
-                    </td>
-
-                    <td className="py-3.5 px-4 text-right">
-                      <select
-                        value={u.role}
-                        onChange={(e) =>
-                          handleRoleChange(u, e.target.value as 'admin' | 'operator' | 'viewer')
-                        }
-                        className="p-1 border border-slate-200 rounded text-xs text-slate-700 bg-white"
-                      >
-                        <option value="admin">Admin</option>
-                        <option value="operator">Operator</option>
-                        <option value="viewer">Viewer</option>
-                      </select>
-                    </td>
-                  </tr>
+              <tbody>
+                {users.map((u) => {
+                  const self = u.id === me.id;
+                  return (
+                    <Tr key={u.id} className={u.enabled === false ? 'opacity-60' : undefined}>
+                      <Td>
+                        <p className="font-medium text-slate-900">{u.name}{self && <span className="ml-1.5 text-xs font-normal text-slate-400">(you)</span>}</p>
+                        <p className="text-xs text-slate-500">{u.email}</p>
+                      </Td>
+                      <Td>
+                        {self ? (
+                          <span className="text-sm text-slate-700">{ROLE_LABEL[u.role]}</span>
+                        ) : (
+                          <Select value={u.role} onChange={(e) => void changeRole(u, e.target.value as Role)} className="h-8 w-36 text-sm">
+                            <option value="viewer">Viewer</option>
+                            <option value="operator">Operator</option>
+                            <option value="admin">Admin</option>
+                          </Select>
+                        )}
+                      </Td>
+                      <Td>
+                        <div className="flex flex-wrap gap-1.5">
+                          {u.enabled === false ? <Badge>Disabled</Badge> : <Badge tone="green">Active</Badge>}
+                          {u.totpEnabled && <Badge tone="blue">2-step</Badge>}
+                        </div>
+                      </Td>
+                      <Td align="right">
+                        {!self && (
+                          <Button size="sm" variant="ghost" onClick={() => void toggle(u)}>{u.enabled === false ? 'Enable' : 'Disable'}</Button>
+                        )}
+                      </Td>
+                    </Tr>
+                  );
+                })}
+              </tbody>
+            </Table>
+          )}
+        </Card>
+      ) : (
+        <Card>
+          {!logs ? (
+            <TableSkeleton />
+          ) : logs.length === 0 ? (
+            <EmptyState icon={History} title="No activity yet" />
+          ) : (
+            <Table>
+              <thead>
+                <tr><Th>When</Th><Th>Who</Th><Th>What</Th><Th>Details</Th></tr>
+              </thead>
+              <tbody>
+                {logs.map((l) => (
+                  <Tr key={l.id}>
+                    <Td className="whitespace-nowrap text-slate-500"><span title={dateTime(l.at)}>{timeAgo(l.at)}</span></Td>
+                    <Td className="whitespace-nowrap">{who(l.actorId)}</Td>
+                    <Td className="whitespace-nowrap text-slate-900">{auditAction(l.action)}</Td>
+                    <Td>
+                      {l.entityType === 'user' ? <span className="text-sm text-slate-600">{names.get(l.entityId) ?? 'Unknown user'}</span> : l.entityType !== 'session' && <Mono className="text-xs text-slate-500">{l.entityId}</Mono>}
+                      {l.reason && <p className="max-w-md truncate text-xs text-slate-500" title={l.reason}>{l.reason}</p>}
+                    </Td>
+                  </Tr>
                 ))}
               </tbody>
-            </table>
-          </div>
-        </div>
+            </Table>
+          )}
+        </Card>
+      )}
 
-        {/* Audit Logs Table */}
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-            <div className="flex items-center space-x-2">
-              <FileText className="w-4 h-4 text-slate-500" />
-              <h3 className="font-semibold text-slate-800 text-sm">Security & Operational Audit Log</h3>
-            </div>
-            <span className="text-xs text-slate-400">Showing last 50 actions</span>
-          </div>
+      <FormModal open={addOpen} onClose={() => setAddOpen(false)} title="Add user" description="Share the password with them in person; they can sign in right away." submitLabel="Add user" submitting={busy} onSubmit={add}>
+        <Field label="Name"><Input required autoFocus maxLength={100} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+        <Field label="Email"><Input required type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
+        <Field label="Password" hint="At least 8 characters"><Input required type="password" minLength={8} autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>
+        <Field label="Role" hint={ROLE_HELP[form.role]}>
+          <Select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as Role })}>
+            <option value="viewer">Viewer</option>
+            <option value="operator">Operator</option>
+            <option value="admin">Admin</option>
+          </Select>
+        </Field>
+      </FormModal>
+    </>
+  );
+}
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase tracking-wider">
-                  <th className="py-3 px-4">Timestamp</th>
-                  <th className="py-3 px-4">Actor</th>
-                  <th className="py-3 px-4">Action</th>
-                  <th className="py-3 px-4">Target Entity</th>
-                  <th className="py-3 px-4">Reason / Details</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-slate-700">
-                {auditLogs.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="py-12 text-center text-slate-400">
-                      No audit events recorded yet.
-                    </td>
-                  </tr>
-                ) : (
-                  auditLogs.map((log) => (
-                    <tr key={log.id} className="hover:bg-slate-50/80">
-                      <td className="py-3 px-4 font-mono text-slate-500">
-                        {new Date(log.createdAt).toLocaleString()}
-                      </td>
-                      <td className="py-3 px-4 font-mono font-medium text-slate-900">
-                        {log.actorId}
-                      </td>
-                      <td className="py-3 px-4">
-                        <span className="font-mono bg-slate-100 px-2 py-0.5 rounded text-[11px] text-slate-800 border border-slate-200">
-                          {log.action}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 font-mono text-slate-600">
-                        {log.entityType}:{log.entityId}
-                      </td>
-                      <td className="py-3 px-4 text-slate-500 italic">
-                        {log.reason || '-'}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {/* Modal: Create User */}
-        {showCreateModal && (
-          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-            <div className="bg-white rounded-xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden">
-              <div className="bg-slate-900 p-4 text-white flex justify-between items-center">
-                <h3 className="font-bold text-sm">Create Operator Account</h3>
-                <button onClick={() => setShowCreateModal(false)} className="text-white/80 hover:text-white">
-                  ✕
-                </button>
-              </div>
-
-              <form onSubmit={handleCreateSubmit} className="p-5 space-y-4 text-xs">
-                <div>
-                  <label className="block font-semibold text-slate-700 uppercase mb-1">Full Name</label>
-                  <input
-                    type="text"
-                    required
-                    value={createForm.name}
-                    onChange={(e) => setCreateForm({ ...createForm, name: e.target.value })}
-                    placeholder="Jane Doe"
-                    className="w-full p-2 border border-slate-300 rounded text-slate-800"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-700 uppercase mb-1">Email Address</label>
-                  <input
-                    type="email"
-                    required
-                    value={createForm.email}
-                    onChange={(e) => setCreateForm({ ...createForm, email: e.target.value })}
-                    placeholder="operator@wrm.kh"
-                    className="w-full p-2 border border-slate-300 rounded text-slate-800"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-700 uppercase mb-1">Password</label>
-                  <input
-                    type="password"
-                    required
-                    minLength={8}
-                    value={createForm.password}
-                    onChange={(e) => setCreateForm({ ...createForm, password: e.target.value })}
-                    placeholder="Min 8 characters"
-                    className="w-full p-2 border border-slate-300 rounded text-slate-800"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-700 uppercase mb-1">Role</label>
-                  <select
-                    value={createForm.role}
-                    onChange={(e) =>
-                      setCreateForm({
-                        ...createForm,
-                        role: e.target.value as 'admin' | 'operator' | 'viewer',
-                      })
-                    }
-                    className="w-full p-2 border border-slate-300 rounded text-slate-800"
-                  >
-                    <option value="operator">Operator (View, Claim, Refund, Manage Kiosks)</option>
-                    <option value="viewer">Viewer (Read-Only Reports & Status)</option>
-                    <option value="admin">Admin (Full System Permissions)</option>
-                  </select>
-                </div>
-
-                <div className="flex justify-end space-x-2 pt-3 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => setShowCreateModal(false)}
-                    className="px-4 py-2 border border-slate-300 rounded text-slate-700 hover:bg-slate-50 font-medium"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isSubmitting}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded font-medium shadow-sm disabled:opacity-50"
-                  >
-                    {isSubmitting ? 'Creating...' : 'Create Account'}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-      </div>
-    </DashboardShell>
+export default function Page() {
+  return (
+    <AppShell min="admin">
+      <UsersPage />
+    </AppShell>
   );
 }

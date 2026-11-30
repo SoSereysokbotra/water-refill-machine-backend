@@ -1,293 +1,164 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
-import { DashboardShell } from '../components/dashboard-shell';
-import {
-  api,
-  SalesReportResponse,
-  MachineStatusRow,
-  RefundsReportResponse,
-  AlertItem,
-} from '../lib/api';
-import {
-  AlertTriangle,
-  ArrowRight,
-  CheckCircle2,
-  Cpu,
-  CreditCard,
-  DollarSign,
-  Undo2,
-  XCircle,
-} from 'lucide-react';
+import React, { useCallback, useState } from 'react';
+import Link from 'next/link';
+import { ArrowRight, Bell, CheckCircle2, Droplet, Server, Undo2, Wallet } from 'lucide-react';
+import { AppShell, RefreshButton, usePolling, useSession } from '../components/app-shell';
+import { Badge, Card, CardHeader, EmptyState, Notice, PageHeader, Skeleton, Stat, StatusDot, errorText } from '../components/ui';
+import { DailyBars } from '../components/daily-bars';
+import { AlertItem, api, MachineStatusRow, RefundsReportResponse, SalesReportResponse } from '../lib/api';
+import { alertLabel, litres, money, SEVERITY_TONE, timeAgo } from '../lib/format';
 
-export default function OverviewPage() {
-  const [salesReport, setSalesReport] = useState<SalesReportResponse | null>(null);
-  const [fleet, setFleet] = useState<MachineStatusRow[]>([]);
+function Overview() {
+  const { can } = useSession();
+  const [sales, setSales] = useState<SalesReportResponse | null>(null);
+  const [daily, setDaily] = useState<SalesReportResponse | null>(null);
+  const [fleet, setFleet] = useState<MachineStatusRow[] | null>(null);
   const [refunds, setRefunds] = useState<RefundsReportResponse | null>(null);
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const [error, setError] = useState<string | null>(null);
 
-  const loadData = useCallback(async () => {
-    try {
-      setError(null);
-      const [salesRes, fleetRes, refundsRes, alertsRes] = await Promise.all([
-        api.getSalesReport(),
-        api.getFleetStatus(),
-        api.getRefundsReport(),
-        api.listAlerts('active'),
-      ]);
+  const load = useCallback(async () => {
+    const since = new Date(Date.now() - 13 * 86_400_000).toISOString().slice(0, 10);
+    const [s, d, f, r, a] = await Promise.allSettled([
+      api.getSalesReport(),
+      api.getSalesReport({ groupBy: 'day', from: since, limit: 100 }),
+      api.getFleetStatus(),
+      can('operator') ? api.getRefundsReport() : Promise.reject(new Error('skip')),
+      can('operator') ? api.listAlerts('active') : Promise.reject(new Error('skip')),
+    ]);
+    if (s.status === 'fulfilled') setSales(s.value.data);
+    if (d.status === 'fulfilled') setDaily(d.value.data);
+    if (f.status === 'fulfilled') setFleet(f.value.data);
+    if (r.status === 'fulfilled') setRefunds(r.value.data);
+    if (a.status === 'fulfilled') setAlerts(a.value.data);
+    setError(s.status === 'rejected' ? errorText(s.reason) : f.status === 'rejected' ? errorText(f.reason) : null);
+  }, [can]);
+  const poll = usePolling(load);
 
-      setSalesReport(salesRes.data);
-      setFleet(fleetRes.data);
-      setRefunds(refundsRes.data);
-      setAlerts(alertsRes.data);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  }, []);
+  const usd = sales?.summary.usd;
+  const khr = sales?.summary.khr;
+  const online = fleet?.filter((m) => m.online && !m.decommissionedAt).length ?? 0;
+  const active = fleet?.filter((m) => !m.decommissionedAt).length ?? 0;
+  const openRefunds = refunds?.summary.statusCounts.open ?? 0;
+  const critical = alerts.filter((a) => a.severity === 'critical').length;
+  const offline = fleet?.filter((m) => !m.online && !m.decommissionedAt) ?? [];
 
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
-
-  const onlineCount = fleet.filter((m) => m.online).length;
-  const offlineCount = fleet.filter((m) => !m.online).length;
-  const stuckOutcomesCount = fleet.filter((m) => m.pendingOutcomes > 0).length;
-
-  const usd = salesReport?.summary.usd;
-  const khr = salesReport?.summary.khr;
+  const attention: Array<{ text: string; href: string; tone: 'red' | 'amber' }> = [];
+  if (critical) attention.push({ text: `${critical} critical alert${critical > 1 ? 's' : ''}`, href: '/alerts', tone: 'red' });
+  if (openRefunds) attention.push({ text: `${openRefunds} refund${openRefunds > 1 ? 's' : ''} waiting`, href: '/refunds', tone: 'amber' });
+  if (offline.length) attention.push({ text: `${offline.length} machine${offline.length > 1 ? 's' : ''} offline`, href: '/machines', tone: 'amber' });
 
   return (
-    <DashboardShell onRefresh={loadData}>
-      <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Fleet Overview</h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Real-time status of water refill kiosks, sales metrics, and active alerts.
-          </p>
-        </div>
+    <>
+      <PageHeader title="Overview" description="Sales, machines and anything that needs you." actions={<RefreshButton {...poll} onRefresh={poll.refresh} />} />
 
-        {error && (
-          <div className="p-4 bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg flex items-center justify-between">
-            <span>{error}</span>
-            <button
-              onClick={loadData}
-              className="text-xs bg-red-100 hover:bg-red-200 px-2 py-1 rounded font-semibold text-red-800"
-            >
-              Retry
-            </button>
-          </div>
+      {error && <div className="mb-6"><Notice tone="red" title="Some data could not be loaded">{error}</Notice></div>}
+
+      {fleet && (
+        <div className="mb-6">
+          {attention.length === 0 ? (
+            <div className="flex items-center gap-2 text-sm text-slate-600">
+              <CheckCircle2 className="h-4 w-4 text-emerald-600" /> Everything looks fine.
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {attention.map((a) => (
+                <Link key={a.href} href={a.href} className="group inline-flex items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm text-slate-700 ring-1 ring-slate-200 transition hover:ring-slate-300">
+                  <StatusDot tone={a.tone} pulse={a.tone === 'red'} />
+                  {a.text}
+                  <ArrowRight className="h-3.5 w-3.5 text-slate-400 transition group-hover:translate-x-0.5" />
+                </Link>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        {sales ? (
+          <>
+            <Stat
+              label="Net revenue"
+              icon={Wallet}
+              value={money(usd?.netAmountMinor, 'USD')}
+              hint={khr && khr.totalPayments > 0 ? `+ ${money(khr.netAmountMinor, 'KHR')}` : `${money(usd?.refundedAmountMinor, 'USD')} refunded`}
+            />
+            <Stat label="Water sold" icon={Droplet} value={litres((usd?.totalVolumeMl ?? 0) + (khr?.totalVolumeMl ?? 0))} hint={`${(usd?.dispensedCount ?? 0) + (khr?.dispensedCount ?? 0)} refills`} />
+          </>
+        ) : (
+          <><Skeleton className="h-[108px] rounded-xl" /><Skeleton className="h-[108px] rounded-xl" /></>
         )}
-
-        {/* Sales KPI Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          {/* USD Net Revenue */}
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Net Revenue (USD)
-              </span>
-              <div className="w-8 h-8 rounded-lg bg-green-50 text-green-600 flex items-center justify-center">
-                <DollarSign className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="mt-2 flex items-baseline justify-between">
-              <span className="text-2xl font-bold text-slate-900">
-                ${usd ? (usd.netAmountMinor / 100).toFixed(2) : '0.00'}
-              </span>
-              <span className="text-xs text-slate-500">
-                Gross: ${usd ? (usd.grossAmountMinor / 100).toFixed(2) : '0.00'}
-              </span>
-            </div>
-            <div className="mt-2 text-xs text-slate-500 flex justify-between border-t border-slate-100 pt-2">
-              <span>Refunds: ${usd ? (usd.refundedAmountMinor / 100).toFixed(2) : '0.00'}</span>
-              <span>{usd?.totalPayments ?? 0} payments</span>
-            </div>
-          </div>
-
-          {/* KHR Net Revenue */}
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Net Revenue (KHR)
-              </span>
-              <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
-                <CreditCard className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="mt-2 flex items-baseline justify-between">
-              <span className="text-2xl font-bold text-slate-900">
-                {khr ? khr.netAmountMinor.toLocaleString() : '0'} ៛
-              </span>
-              <span className="text-xs text-slate-500">
-                Gross: {khr ? khr.grossAmountMinor.toLocaleString() : '0'} ៛
-              </span>
-            </div>
-            <div className="mt-2 text-xs text-slate-500 flex justify-between border-t border-slate-100 pt-2">
-              <span>Refunds: {khr ? khr.refundedAmountMinor.toLocaleString() : '0'} ៛</span>
-              <span>{khr?.totalPayments ?? 0} payments</span>
-            </div>
-          </div>
-
-          {/* Fleet Status */}
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Fleet Kiosks
-              </span>
-              <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
-                <Cpu className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="mt-2 flex items-baseline space-x-2">
-              <span className="text-2xl font-bold text-slate-900">{fleet.length}</span>
-              <span className="text-xs text-slate-500">total machines</span>
-            </div>
-            <div className="mt-2 text-xs flex justify-between border-t border-slate-100 pt-2">
-              <span className="text-green-600 font-medium flex items-center">
-                <CheckCircle2 className="w-3 h-3 mr-1" /> {onlineCount} online
-              </span>
-              <span className="text-slate-500 flex items-center">
-                <XCircle className="w-3 h-3 mr-1 text-slate-400" /> {offlineCount} offline
-              </span>
-              {stuckOutcomesCount > 0 && (
-                <span className="text-amber-600 font-bold">
-                  {stuckOutcomesCount} stuck
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Refund Queue & Alerts */}
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Action Items
-              </span>
-              <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
-                <Undo2 className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="mt-2 flex items-baseline justify-between">
-              <div>
-                <span className="text-2xl font-bold text-amber-600">
-                  {refunds?.summary.statusCounts.open ?? 0}
-                </span>
-                <span className="text-xs text-slate-500 ml-1.5">open refunds</span>
-              </div>
-              <div>
-                <span className="text-2xl font-bold text-red-600">{alerts.length}</span>
-                <span className="text-xs text-slate-500 ml-1.5">alerts</span>
-              </div>
-            </div>
-            <div className="mt-2 text-xs text-slate-500 flex justify-between border-t border-slate-100 pt-2">
-              <span>{refunds?.summary.statusCounts.claimed ?? 0} claimed in review</span>
-              <a href="/refunds" className="text-blue-600 hover:underline flex items-center font-medium">
-                Resolve <ArrowRight className="w-3 h-3 ml-0.5" />
-              </a>
-            </div>
-          </div>
-        </div>
-
-        {/* Two Columns: Active Alerts & Machines Summary */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Active Alerts Table */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <AlertTriangle className="w-4 h-4 text-red-500" />
-                <h2 className="font-semibold text-slate-800 text-sm">Active Alerts</h2>
-              </div>
-              <a href="/alerts" className="text-xs font-medium text-blue-600 hover:underline flex items-center">
-                View all <ArrowRight className="w-3 h-3 ml-0.5" />
-              </a>
-            </div>
-
-            <div className="divide-y divide-slate-100">
-              {alerts.length === 0 ? (
-                <div className="p-6 text-center text-xs text-slate-400">
-                  No active alerts. All machines are operating normally.
-                </div>
-              ) : (
-                alerts.slice(0, 5).map((a) => (
-                  <div key={a.id} className="p-3.5 flex items-center justify-between text-xs">
-                    <div className="flex items-center space-x-3">
-                      <span
-                        className={`w-2 h-2 rounded-full ${
-                          a.severity === 'critical'
-                            ? 'bg-red-500'
-                            : a.severity === 'warning'
-                            ? 'bg-amber-500'
-                            : 'bg-blue-500'
-                        }`}
-                      />
-                      <div>
-                        <span className="font-semibold text-slate-800">{a.type}</span>
-                        <span className="ml-2 text-slate-500 font-mono">[{a.machineId}]</span>
-                      </div>
-                    </div>
-                    <span className="text-slate-400">
-                      {new Date(a.createdAt).toLocaleTimeString()}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-
-          {/* Kiosks Online Status Table */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <Cpu className="w-4 h-4 text-blue-500" />
-                <h2 className="font-semibold text-slate-800 text-sm">Fleet Status</h2>
-              </div>
-              <a href="/machines" className="text-xs font-medium text-blue-600 hover:underline flex items-center">
-                Manage kiosks <ArrowRight className="w-3 h-3 ml-0.5" />
-              </a>
-            </div>
-
-            <div className="divide-y divide-slate-100">
-              {fleet.length === 0 ? (
-                <div className="p-6 text-center text-xs text-slate-400">
-                  No machines provisioned yet.
-                </div>
-              ) : (
-                fleet.slice(0, 5).map((m) => (
-                  <div key={m.id} className="p-3.5 flex items-center justify-between text-xs">
-                    <div>
-                      <div className="flex items-center space-x-2">
-                        <span className="font-semibold font-mono text-slate-800">{m.id}</span>
-                        <span className="text-slate-600 font-medium">{m.name}</span>
-                        <span className="text-slate-400">({m.currency})</span>
-                      </div>
-                      <div className="text-slate-400 text-[11px] mt-0.5">
-                        {m.location || 'No location set'} • STM32: {m.lastStm32State || 'UNKNOWN'}
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <span
-                        className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${
-                          m.online
-                            ? 'bg-green-100 text-green-800'
-                            : 'bg-slate-100 text-slate-600'
-                        }`}
-                      >
-                        {m.online ? 'ONLINE' : 'OFFLINE'}
-                      </span>
-                      {m.pendingOutcomes > 0 && (
-                        <div className="text-amber-600 font-bold text-[10px] mt-0.5">
-                          {m.pendingOutcomes} pending outcomes
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
+        {fleet ? (
+          <Stat label="Machines online" icon={Server} value={`${online} / ${active}`} hint={active === 0 ? 'No machines yet' : online === active ? 'All online' : `${active - online} offline`} />
+        ) : (
+          <Skeleton className="h-[108px] rounded-xl" />
+        )}
+        {can('operator') ? (
+          <Stat label="Open refunds" icon={Undo2} value={openRefunds} hint={openRefunds ? money(refunds?.summary.amounts.usd.pendingMinor, 'USD') + ' to return' : 'Nothing waiting'} />
+        ) : (
+          <Stat label="Payments" icon={Wallet} value={(usd?.totalPayments ?? 0) + (khr?.totalPayments ?? 0)} hint="All time" />
+        )}
       </div>
-    </DashboardShell>
+
+      <div className="mt-6 grid gap-6 lg:grid-cols-5">
+        <Card className="lg:col-span-3">
+          <CardHeader title="Net revenue, last 14 days" description="USD" action={<Link href="/reports" className="text-xs font-medium text-blue-600 hover:text-blue-700">Reports</Link>} />
+          <div className="px-5 pb-5 pt-8">{daily ? <DailyBars rows={daily.rows.filter((r) => r.currency === 'USD')} currency="USD" /> : <Skeleton className="h-[160px]" />}</div>
+        </Card>
+
+        <Card className="lg:col-span-2">
+          <CardHeader title="Machines" action={<Link href="/machines" className="text-xs font-medium text-blue-600 hover:text-blue-700">View all</Link>} />
+          {!fleet ? (
+            <div className="space-y-3 p-5"><Skeleton className="h-10" /><Skeleton className="h-10" /></div>
+          ) : fleet.length === 0 ? (
+            <EmptyState icon={Server} title="No machines yet" />
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {fleet.filter((m) => !m.decommissionedAt).slice(0, 6).map((m) => (
+                <li key={m.id} className="flex items-center gap-3 px-5 py-3">
+                  <StatusDot tone={m.online ? 'green' : 'neutral'} />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-slate-900">{m.name}</p>
+                    <p className="truncate text-xs text-slate-500">{m.id}{m.location ? ` · ${m.location}` : ''}</p>
+                  </div>
+                  <span className="whitespace-nowrap text-xs text-slate-500">{m.online ? 'Online' : m.lastSeenAt ? `Seen ${timeAgo(m.lastSeenAt)}` : 'Never connected'}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </div>
+
+      {can('operator') && (
+        <Card className="mt-6">
+          <CardHeader title="Active alerts" action={<Link href="/alerts" className="text-xs font-medium text-blue-600 hover:text-blue-700">View all</Link>} />
+          {alerts.length === 0 ? (
+            <EmptyState icon={Bell} title="No active alerts" description="You'll see machine and payment problems here." />
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {alerts.slice(0, 5).map((a) => (
+                <li key={a.id} className="flex items-center gap-3 px-5 py-3">
+                  <Badge tone={SEVERITY_TONE[a.severity] ?? 'neutral'} dot>{a.severity === 'critical' ? 'Critical' : a.severity === 'warning' ? 'Warning' : 'Info'}</Badge>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm text-slate-900">{alertLabel(a.type)}{a.machineId ? <span className="text-slate-500"> · {a.machineId}</span> : null}</p>
+                    <p className="truncate text-xs text-slate-500">{a.message}</p>
+                  </div>
+                  <span className="whitespace-nowrap text-xs text-slate-500">{timeAgo(a.lastSeenAt ?? a.createdAt)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      )}
+    </>
+  );
+}
+
+export default function Page() {
+  return (
+    <AppShell>
+      <Overview />
+    </AppShell>
   );
 }

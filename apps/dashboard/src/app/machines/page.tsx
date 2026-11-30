@@ -1,633 +1,354 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
-import { DashboardShell } from '../../components/dashboard-shell';
-import { api, MachineItem } from '../../lib/api';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Check, Copy, KeyRound, MoreHorizontal, Pencil, Plus, Power, Server, Trash2 } from 'lucide-react';
+import { AppShell, RefreshButton, usePolling, useSession } from '../../components/app-shell';
 import {
-  CheckCircle2,
-  Copy,
-  Edit2,
-  KeyRound,
-  Plus,
-  Power,
-  Trash2,
-} from 'lucide-react';
+  Badge, Button, Card, EmptyState, Field, FormModal, IconButton, Input, Modal, MoneyInput, Mono, Notice, PageHeader, Select,
+  StatusDot, Table, TableSkeleton, Td, Th, Tr, cn, errorText, useConfirm, useToast,
+} from '../../components/ui';
+import { api, MachineItem, MqttCredentials } from '../../lib/api';
+import { money, timeAgo, toMajor, toMinor } from '../../lib/format';
 
-export default function MachinesPage() {
-  const [machines, setMachines] = useState<MachineItem[]>([]);
+const VOLUMES = [500, 750, 1000] as const;
+type Prices = Record<(typeof VOLUMES)[number], number>; // major units in forms
+
+function defaultPrices(currency: string): Prices {
+  return currency === 'USD' ? { 500: 0.15, 750: 0.2, 1000: 0.25 } : { 500: 500, 750: 700, 1000: 1000 };
+}
+
+function RowMenu({ items }: { items: Array<{ label: string; icon: React.ComponentType<{ className?: string }>; onClick: () => void; danger?: boolean }> }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [open]);
+  return (
+    <div ref={ref} className="relative inline-block text-left">
+      <IconButton icon={MoreHorizontal} label="More actions" onClick={() => setOpen((o) => !o)} />
+      {open && (
+        <div className="absolute right-0 z-20 mt-1 w-52 rounded-lg bg-white py-1 shadow-lg ring-1 ring-slate-200">
+          {items.map((i) => (
+            <button
+              key={i.label}
+              onClick={() => {
+                setOpen(false);
+                i.onClick();
+              }}
+              className={cn('flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm', i.danger ? 'text-red-600 hover:bg-red-50' : 'text-slate-700 hover:bg-slate-50')}
+            >
+              <i.icon className="h-4 w-4 opacity-70" />
+              {i.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PriceFields({ prices, currency, onChange }: { prices: Prices; currency: string; onChange: (p: Prices) => void }) {
+  return (
+    <div className="grid grid-cols-3 gap-3">
+      {VOLUMES.map((v) => (
+        <Field key={v} label={`${v} mL`}>
+          <MoneyInput required currency={currency} value={prices[v]} onChange={(n) => onChange({ ...prices, [v]: n })} />
+        </Field>
+      ))}
+    </div>
+  );
+}
+
+function CopyRow({ label, value }: { label: string; value: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <Field label={label}>
+      <div className="flex gap-2">
+        <Input readOnly value={value} className="font-mono" onFocus={(e) => e.target.select()} />
+        <Button
+          type="button"
+          icon={copied ? Check : Copy}
+          onClick={async () => {
+            await navigator.clipboard.writeText(value);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+          }}
+        >
+          {copied ? 'Copied' : 'Copy'}
+        </Button>
+      </div>
+    </Field>
+  );
+}
+
+function Machines() {
+  const { can } = useSession();
+  const isAdmin = can('admin');
+  const toast = useToast();
+  const confirm = useConfirm();
+  const [machines, setMachines] = useState<MachineItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [showRetired, setShowRetired] = useState(false);
 
-  // Modals
-  const [showProvisionModal, setShowProvisionModal] = useState(false);
-  const [showPriceModal, setShowPriceModal] = useState(false);
-  const [showCredentialsModal, setShowCredentialsModal] = useState(false);
-  const [selectedMachine, setSelectedMachine] = useState<MachineItem | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [form, setForm] = useState({ id: '', name: '', location: '', currency: 'USD' as 'USD' | 'KHR', prices: defaultPrices('USD') });
+  const [editing, setEditing] = useState<MachineItem | null>(null);
+  const [editPrices, setEditPrices] = useState<Prices>(defaultPrices('USD'));
+  const [credentials, setCredentials] = useState<({ machineId: string } & MqttCredentials) | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  // Forms
-  const [provisionForm, setProvisionForm] = useState({
-    id: '',
-    name: '',
-    location: '',
-    currency: 'USD' as 'USD' | 'KHR',
-    p500: 15,
-    p750: 20,
-    p1000: 25,
-  });
-
-  const [priceForm, setPriceForm] = useState({
-    p500: 0,
-    p750: 0,
-    p1000: 0,
-  });
-
-  const [oneTimeCredentials, setOneTimeCredentials] = useState<{
-    username: string;
-    password: string;
-  } | null>(null);
-
-  const [isSubmitting, setIsSubmitting] = useState(false);
-
-  const loadData = useCallback(async () => {
+  const load = useCallback(async () => {
     try {
+      setMachines((await api.listMachines()).data);
       setError(null);
-      const res = await api.listMachines();
-      setMachines(res.data);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
+    } catch (e) {
+      setError(errorText(e));
     }
   }, []);
+  const poll = usePolling(load);
 
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
+  const minorPrices = (p: Prices, cur: string) => ({ 500: toMinor(p[500], cur), 750: toMinor(p[750], cur), 1000: toMinor(p[1000], cur) });
 
-  const handleToggleEnable = async (m: MachineItem) => {
-    try {
-      await api.toggleMachine(m.id, !m.enabled);
-      setSuccessMsg(`Machine ${m.id} ${m.enabled ? 'disabled' : 'enabled'}.`);
-      await loadData();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const handleOpenPriceModal = (m: MachineItem) => {
-    setSelectedMachine(m);
-    const p = m.pricesMinor || {};
-    setPriceForm({
-      p500: p[500] ?? (m.currency === 'USD' ? 15 : 500),
-      p750: p[750] ?? (m.currency === 'USD' ? 20 : 700),
-      p1000: p[1000] ?? (m.currency === 'USD' ? 25 : 1000),
-    });
-    setShowPriceModal(true);
-  };
-
-  const handlePriceSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedMachine) return;
-    setIsSubmitting(true);
-    try {
-      await api.updatePrices(selectedMachine.id, {
-        500: priceForm.p500,
-        750: priceForm.p750,
-        1000: priceForm.p1000,
-      });
-      setSuccessMsg(`Prices updated for ${selectedMachine.id}. Retained config sent to broker.`);
-      setShowPriceModal(false);
-      await loadData();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleProvisionSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsSubmitting(true);
-    setError(null);
+  const add = async () => {
+    setBusy(true);
     try {
       const res = await api.provisionMachine({
-        id: provisionForm.id.trim(),
-        name: provisionForm.name.trim(),
-        location: provisionForm.location.trim() || undefined,
-        currency: provisionForm.currency,
-        prices: {
-          500: provisionForm.p500,
-          750: provisionForm.p750,
-          1000: provisionForm.p1000,
-        },
+        id: form.id.trim().toUpperCase(),
+        name: form.name.trim(),
+        location: form.location.trim() || undefined,
+        currency: form.currency,
+        prices: minorPrices(form.prices, form.currency),
       });
-
-      setOneTimeCredentials(res.data.mqttCredentials);
-      setShowProvisionModal(false);
-      setShowCredentialsModal(true);
-      setSuccessMsg(`Kiosk ${provisionForm.id} provisioned.`);
-      await loadData();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
+      setAddOpen(false);
+      setCredentials({ machineId: res.data.machine.id, ...res.data.credentials });
+      setForm({ id: '', name: '', location: '', currency: 'USD', prices: defaultPrices('USD') });
+      await load();
+    } catch (e) {
+      toast.error(errorText(e));
     } finally {
-      setIsSubmitting(false);
+      setBusy(false);
     }
   };
 
-  const handleRotateCredentials = async (m: MachineItem) => {
-    if (!confirm(`Are you sure you want to rotate MQTT credentials for ${m.id}?`)) return;
+  const savePrices = async () => {
+    if (!editing) return;
+    setBusy(true);
+    try {
+      await api.updatePrices(editing.id, editing.currency, minorPrices(editPrices, editing.currency));
+      toast.success(`Prices updated for ${editing.name}. The machine receives them when it is online.`);
+      setEditing(null);
+      await load();
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggle = async (m: MachineItem) => {
+    const ok = await confirm(
+      m.enabled
+        ? { title: `Disable ${m.name}?`, description: 'Customers cannot pay at this machine until you enable it again.', confirmLabel: 'Disable', danger: true }
+        : { title: `Enable ${m.name}?`, description: 'Customers can pay at this machine again.', confirmLabel: 'Enable' },
+    );
+    if (!ok) return;
+    try {
+      await api.toggleMachine(m.id, !m.enabled);
+      toast.success(`${m.name} ${m.enabled ? 'disabled' : 'enabled'}.`);
+      await load();
+    } catch (e) {
+      toast.error(errorText(e));
+    }
+  };
+
+  const rotate = async (m: MachineItem) => {
+    const ok = await confirm({
+      title: 'Create a new machine password?',
+      description: `The old MQTT password of ${m.id} stops working. You must update the EMQX user and the ESP32 secrets.`,
+      confirmLabel: 'Create new password',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       const res = await api.rotateCredentials(m.id);
-      setOneTimeCredentials(res.data.mqttCredentials);
-      setShowCredentialsModal(true);
-      setSuccessMsg(`Credentials rotated for ${m.id}.`);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
+      setCredentials({ machineId: m.id, ...res.data });
+    } catch (e) {
+      toast.error(errorText(e));
     }
   };
 
-  const handleDecommission = async (m: MachineItem) => {
-    if (!confirm(`Are you sure you want to decommission ${m.id}? This marks the kiosk as permanently retired.`)) return;
+  const retire = async (m: MachineItem) => {
+    const ok = await confirm({
+      title: `Retire ${m.name}?`,
+      description: 'The machine is removed from service for good. Sales history is kept. This cannot be undone.',
+      confirmLabel: 'Retire machine',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await api.decommissionMachine(m.id);
-      setSuccessMsg(`Machine ${m.id} decommissioned.`);
-      await loadData();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
+      toast.success(`${m.name} retired.`);
+      await load();
+    } catch (e) {
+      toast.error(errorText(e));
     }
   };
 
+  const visible = (machines ?? []).filter((m) => showRetired || !m.decommissionedAt);
+  const retiredCount = (machines ?? []).filter((m) => m.decommissionedAt).length;
+
   return (
-    <DashboardShell onRefresh={loadData}>
-      <div className="space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Kiosk Fleet Management</h1>
-            <p className="text-sm text-slate-500 mt-1">
-              Provision machines, set volume prices, rotate credentials, and manage hardware lifecycle.
-            </p>
-          </div>
+    <>
+      <PageHeader
+        title="Machines"
+        description="Status, prices and access of every refill machine."
+        actions={
+          <>
+            <RefreshButton {...poll} onRefresh={poll.refresh} />
+            {isAdmin && (
+              <Button variant="primary" icon={Plus} onClick={() => setAddOpen(true)}>
+                Add machine
+              </Button>
+            )}
+          </>
+        }
+      />
 
-          <button
-            onClick={() => setShowProvisionModal(true)}
-            className="flex items-center space-x-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors self-start sm:self-auto"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Provision Kiosk</span>
-          </button>
+      {error && <div className="mb-4"><Notice tone="red" title="Could not load machines">{error}</Notice></div>}
+
+      <Card>
+        {!machines ? (
+          <TableSkeleton />
+        ) : visible.length === 0 ? (
+          <EmptyState icon={Server} title="No machines yet" description="Add your first machine to start selling water." action={isAdmin && <Button variant="primary" icon={Plus} onClick={() => setAddOpen(true)}>Add machine</Button>} />
+        ) : (
+          <Table>
+            <thead>
+              <tr>
+                <Th>Machine</Th>
+                <Th>Status</Th>
+                <Th align="right">500 mL</Th>
+                <Th align="right">750 mL</Th>
+                <Th align="right">1000 mL</Th>
+                <Th className="w-12" />
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((m) => {
+                const retired = !!m.decommissionedAt;
+                const p = m.pricesMinor ?? {};
+                return (
+                  <Tr key={m.id} className={retired ? 'opacity-60' : undefined}>
+                    <Td>
+                      <p className="font-medium text-slate-900">{m.name}</p>
+                      <p className="text-xs text-slate-500">
+                        <Mono className="text-xs text-slate-500">{m.id}</Mono>
+                        {m.location ? ` · ${m.location}` : ''}
+                      </p>
+                    </Td>
+                    <Td>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {retired ? (
+                          <Badge>Retired</Badge>
+                        ) : (
+                          <>
+                            <span className="inline-flex items-center gap-1.5 text-sm">
+                              <StatusDot tone={m.online ? 'green' : 'neutral'} />
+                              {m.online ? 'Online' : 'Offline'}
+                            </span>
+                            {!m.enabled && <Badge tone="amber">Disabled</Badge>}
+                            {m.pendingOutcomes > 0 && <Badge tone="amber">{m.pendingOutcomes} unsynced</Badge>}
+                          </>
+                        )}
+                      </div>
+                      {!retired && !m.online && <p className="mt-0.5 text-xs text-slate-500">{m.lastSeenAt ? `Last seen ${timeAgo(m.lastSeenAt)}` : 'Never connected'}</p>}
+                    </Td>
+                    {VOLUMES.map((v) => (
+                      <Td key={v} align="right" className="tabular-nums">
+                        {p[v] !== undefined ? money(p[v], m.currency) : <span className="text-slate-400">—</span>}
+                      </Td>
+                    ))}
+                    <Td align="right">
+                      {isAdmin && !retired && (
+                        <RowMenu
+                          items={[
+                            { label: 'Edit prices', icon: Pencil, onClick: () => { setEditing(m); setEditPrices({ 500: toMajor(p[500] ?? 0, m.currency), 750: toMajor(p[750] ?? 0, m.currency), 1000: toMajor(p[1000] ?? 0, m.currency) }); } },
+                            { label: m.enabled ? 'Disable' : 'Enable', icon: Power, onClick: () => void toggle(m) },
+                            { label: 'New machine password', icon: KeyRound, onClick: () => void rotate(m) },
+                            { label: 'Retire machine', icon: Trash2, onClick: () => void retire(m), danger: true },
+                          ]}
+                        />
+                      )}
+                    </Td>
+                  </Tr>
+                );
+              })}
+            </tbody>
+          </Table>
+        )}
+      </Card>
+
+      {retiredCount > 0 && (
+        <button onClick={() => setShowRetired((s) => !s)} className="mt-3 text-xs text-slate-500 hover:text-slate-800">
+          {showRetired ? 'Hide' : 'Show'} {retiredCount} retired machine{retiredCount > 1 ? 's' : ''}
+        </button>
+      )}
+
+      <FormModal open={addOpen} onClose={() => setAddOpen(false)} title="Add machine" description="You get a one-time MQTT password for the machine afterwards." submitLabel="Add machine" submitting={busy} onSubmit={add} size="lg">
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Machine ID" hint="For example WRM-003">
+            <Input required autoFocus pattern="WRM-[0-9]{3,6}" title="WRM- followed by 3 to 6 digits" placeholder="WRM-003" value={form.id} onChange={(e) => setForm({ ...form, id: e.target.value })} className="font-mono uppercase" />
+          </Field>
+          <Field label="Currency">
+            <Select value={form.currency} onChange={(e) => { const c = e.target.value as 'USD' | 'KHR'; setForm({ ...form, currency: c, prices: defaultPrices(c) }); }}>
+              <option value="USD">US dollar</option>
+              <option value="KHR">Cambodian riel</option>
+            </Select>
+          </Field>
         </div>
+        <Field label="Name"><Input required placeholder="Library entrance" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+        <Field label="Location" hint="Optional"><Input placeholder="Building A, ground floor" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} /></Field>
+        <PriceFields prices={form.prices} currency={form.currency} onChange={(p) => setForm({ ...form, prices: p })} />
+      </FormModal>
 
-        {error && (
-          <div className="p-4 bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg flex items-center justify-between">
-            <span>{error}</span>
-            <button onClick={() => setError(null)} className="text-xs font-bold text-red-600 hover:underline">
-              Dismiss
-            </button>
-          </div>
-        )}
+      <FormModal open={!!editing} onClose={() => setEditing(null)} title={`Prices · ${editing?.name ?? ''}`} description="The machine shows the new prices as soon as it is online." submitLabel="Save prices" submitting={busy} onSubmit={savePrices}>
+        {editing && <PriceFields prices={editPrices} currency={editing.currency} onChange={setEditPrices} />}
+      </FormModal>
 
-        {successMsg && (
-          <div className="p-4 bg-green-50 border border-green-200 text-green-700 text-sm rounded-lg flex items-center justify-between">
-            <span className="flex items-center">
-              <CheckCircle2 className="w-4 h-4 mr-2 text-green-600" />
-              {successMsg}
-            </span>
-            <button onClick={() => setSuccessMsg(null)} className="text-xs font-bold text-green-600 hover:underline">
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        {/* Machines Table */}
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase tracking-wider">
-                  <th className="py-3 px-4">Machine ID</th>
-                  <th className="py-3 px-4">Name & Location</th>
-                  <th className="py-3 px-4">Status & Presence</th>
-                  <th className="py-3 px-4">Pricing (500 / 750 / 1000 mL)</th>
-                  <th className="py-3 px-4">Outcomes</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-slate-700">
-                {machines.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-12 text-center text-slate-400">
-                      No machines registered. Click "Provision Kiosk" to add the first machine.
-                    </td>
-                  </tr>
-                ) : (
-                  machines.map((m) => {
-                    const isDecommissioned = !!m.decommissionedAt;
-                    const isUsd = m.currency === 'USD';
-                    const p = m.pricesMinor || {};
-
-                    const fmtPrice = (val?: number) => {
-                      if (val === undefined) return '-';
-                      return isUsd ? `$${(val / 100).toFixed(2)}` : `${val} ៛`;
-                    };
-
-                    return (
-                      <tr
-                        key={m.id}
-                        className={`hover:bg-slate-50/80 transition-colors ${
-                          isDecommissioned ? 'opacity-60 bg-slate-50' : ''
-                        }`}
-                      >
-                        <td className="py-3.5 px-4">
-                          <span className="font-mono font-bold text-slate-900 text-sm">{m.id}</span>
-                          <div className="text-[11px] text-slate-400 font-mono mt-0.5">
-                            MQTT: {m.mqttUsername}
-                          </div>
-                        </td>
-
-                        <td className="py-3.5 px-4">
-                          <div className="font-semibold text-slate-800">{m.name}</div>
-                          <div className="text-[11px] text-slate-500 mt-0.5">
-                            {m.location || 'No location set'}
-                          </div>
-                        </td>
-
-                        <td className="py-3.5 px-4">
-                          <div className="flex items-center space-x-2">
-                            <span
-                              className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                m.online
-                                  ? 'bg-green-100 text-green-800'
-                                  : 'bg-slate-100 text-slate-600'
-                              }`}
-                            >
-                              {m.online ? 'ONLINE' : 'OFFLINE'}
-                            </span>
-                            <span
-                              className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                m.enabled
-                                  ? 'bg-blue-100 text-blue-800'
-                                  : 'bg-amber-100 text-amber-800'
-                              }`}
-                            >
-                              {m.enabled ? 'ACTIVE' : 'DISABLED'}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-slate-400 mt-1">
-                            STM32: <span className="font-mono font-medium">{m.lastStm32State || 'UNKNOWN'}</span>
-                          </div>
-                        </td>
-
-                        <td className="py-3.5 px-4 font-mono font-medium">
-                          <span className="text-slate-900">{fmtPrice(p[500])}</span>
-                          <span className="text-slate-400 mx-1">/</span>
-                          <span className="text-slate-900">{fmtPrice(p[750])}</span>
-                          <span className="text-slate-400 mx-1">/</span>
-                          <span className="text-slate-900">{fmtPrice(p[1000])}</span>
-                          <span className="ml-1 text-[10px] text-slate-400">({m.currency})</span>
-                        </td>
-
-                        <td className="py-3.5 px-4">
-                          {m.pendingOutcomes > 0 ? (
-                            <span className="text-amber-700 bg-amber-50 px-2 py-0.5 rounded font-bold border border-amber-200">
-                              {m.pendingOutcomes} stuck
-                            </span>
-                          ) : (
-                            <span className="text-slate-400">0</span>
-                          )}
-                        </td>
-
-                        <td className="py-3.5 px-4 text-right space-x-1.5 whitespace-nowrap">
-                          {!isDecommissioned && (
-                            <>
-                              <button
-                                onClick={() => handleOpenPriceModal(m)}
-                                className="p-1.5 text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded"
-                                title="Edit Pricing"
-                              >
-                                <Edit2 className="w-3.5 h-3.5" />
-                              </button>
-
-                              <button
-                                onClick={() => handleToggleEnable(m)}
-                                className={`p-1.5 rounded ${
-                                  m.enabled
-                                    ? 'text-slate-600 hover:text-amber-600 hover:bg-amber-50'
-                                    : 'text-slate-600 hover:text-green-600 hover:bg-green-50'
-                                }`}
-                                title={m.enabled ? 'Disable Kiosk' : 'Enable Kiosk'}
-                              >
-                                <Power className="w-3.5 h-3.5" />
-                              </button>
-
-                              <button
-                                onClick={() => handleRotateCredentials(m)}
-                                className="p-1.5 text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 rounded"
-                                title="Rotate MQTT Credentials"
-                              >
-                                <KeyRound className="w-3.5 h-3.5" />
-                              </button>
-
-                              <button
-                                onClick={() => handleDecommission(m)}
-                                className="p-1.5 text-slate-600 hover:text-red-600 hover:bg-red-50 rounded"
-                                title="Decommission Kiosk"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </>
-                          )}
-                          {isDecommissioned && (
-                            <span className="text-xs text-red-500 font-semibold italic">
-                              Decommissioned
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {/* Modal: Provision Machine */}
-        {showProvisionModal && (
-          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-            <div className="bg-white rounded-xl shadow-2xl max-w-lg w-full border border-slate-200 overflow-hidden">
-              <div className="bg-blue-600 p-4 text-white flex justify-between items-center">
-                <h3 className="font-bold text-sm">Provision New Kiosk (WRM)</h3>
-                <button onClick={() => setShowProvisionModal(false)} className="text-white/80 hover:text-white">
-                  ✕
-                </button>
+      <Modal
+        open={!!credentials}
+        onClose={() => setCredentials(null)}
+        title={`Machine password · ${credentials?.machineId ?? ''}`}
+        description="Shown only once. Save it before closing."
+        size="lg"
+        footer={<Button variant="primary" onClick={() => setCredentials(null)}>Done, I saved it</Button>}
+      >
+        {credentials && (
+          <div className="space-y-4">
+            <CopyRow label="Username" value={credentials.username} />
+            <CopyRow label="Password" value={credentials.password} />
+            {credentials.brokerSetup?.length > 0 && (
+              <div className="rounded-lg bg-slate-50 p-4 ring-1 ring-inset ring-slate-200">
+                <p className="mb-2 text-xs font-medium text-slate-700">Next steps</p>
+                <ol className="list-decimal space-y-1.5 pl-4 text-xs text-slate-600">
+                  {credentials.brokerSetup.map((s) => <li key={s}>{s}</li>)}
+                </ol>
               </div>
-
-              <form onSubmit={handleProvisionSubmit} className="p-5 space-y-4 text-xs">
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-semibold text-slate-700 uppercase mb-1">
-                      Machine ID (Pattern: WRM-XXX)
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="WRM-003"
-                      value={provisionForm.id}
-                      onChange={(e) => setProvisionForm({ ...provisionForm, id: e.target.value })}
-                      className="w-full p-2 border border-slate-300 rounded text-slate-800 font-mono"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold text-slate-700 uppercase mb-1">Currency</label>
-                    <select
-                      value={provisionForm.currency}
-                      onChange={(e) => {
-                        const cur = e.target.value as 'USD' | 'KHR';
-                        setProvisionForm({
-                          ...provisionForm,
-                          currency: cur,
-                          p500: cur === 'USD' ? 15 : 500,
-                          p750: cur === 'USD' ? 20 : 700,
-                          p1000: cur === 'USD' ? 25 : 1000,
-                        });
-                      }}
-                      className="w-full p-2 border border-slate-300 rounded text-slate-800"
-                    >
-                      <option value="USD">USD (Cents / Minor)</option>
-                      <option value="KHR">KHR (Riels)</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-700 uppercase mb-1">Friendly Name</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Engineering Dept Kiosk"
-                    value={provisionForm.name}
-                    onChange={(e) => setProvisionForm({ ...provisionForm, name: e.target.value })}
-                    className="w-full p-2 border border-slate-300 rounded text-slate-800"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-700 uppercase mb-1">Location Details</label>
-                  <input
-                    type="text"
-                    placeholder="Building 2, Floor 1"
-                    value={provisionForm.location}
-                    onChange={(e) => setProvisionForm({ ...provisionForm, location: e.target.value })}
-                    className="w-full p-2 border border-slate-300 rounded text-slate-800"
-                  />
-                </div>
-
-                <div className="pt-2 border-t border-slate-100">
-                  <label className="block font-bold text-slate-800 uppercase mb-2">
-                    Pricing Tiers ({provisionForm.currency} Minor Units)
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    <div>
-                      <span className="block text-slate-500 mb-0.5">500 mL</span>
-                      <input
-                        type="number"
-                        required
-                        min={1}
-                        value={provisionForm.p500}
-                        onChange={(e) => setProvisionForm({ ...provisionForm, p500: Number(e.target.value) })}
-                        className="w-full p-2 border border-slate-300 rounded text-slate-800 font-mono"
-                      />
-                    </div>
-                    <div>
-                      <span className="block text-slate-500 mb-0.5">750 mL</span>
-                      <input
-                        type="number"
-                        required
-                        min={1}
-                        value={provisionForm.p750}
-                        onChange={(e) => setProvisionForm({ ...provisionForm, p750: Number(e.target.value) })}
-                        className="w-full p-2 border border-slate-300 rounded text-slate-800 font-mono"
-                      />
-                    </div>
-                    <div>
-                      <span className="block text-slate-500 mb-0.5">1000 mL</span>
-                      <input
-                        type="number"
-                        required
-                        min={1}
-                        value={provisionForm.p1000}
-                        onChange={(e) => setProvisionForm({ ...provisionForm, p1000: Number(e.target.value) })}
-                        className="w-full p-2 border border-slate-300 rounded text-slate-800 font-mono"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex justify-end space-x-2 pt-3 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => setShowProvisionModal(false)}
-                    className="px-4 py-2 border border-slate-300 rounded text-slate-700 hover:bg-slate-50 font-medium"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isSubmitting}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded font-medium shadow-sm disabled:opacity-50"
-                  >
-                    {isSubmitting ? 'Provisioning...' : 'Provision Machine'}
-                  </button>
-                </div>
-              </form>
-            </div>
+            )}
           </div>
         )}
+      </Modal>
+    </>
+  );
+}
 
-        {/* Modal: Edit Pricing */}
-        {showPriceModal && selectedMachine && (
-          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-            <div className="bg-white rounded-xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden">
-              <div className="bg-slate-900 p-4 text-white flex justify-between items-center">
-                <h3 className="font-bold text-sm">Update Prices: {selectedMachine.id}</h3>
-                <button onClick={() => setShowPriceModal(false)} className="text-white/80 hover:text-white">
-                  ✕
-                </button>
-              </div>
-
-              <form onSubmit={handlePriceSubmit} className="p-5 space-y-4 text-xs">
-                <p className="text-slate-500">
-                  Prices are stored in minor units ({selectedMachine.currency}) and published to EMQX as retained
-                  configuration for the kiosk.
-                </p>
-
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <span className="block text-slate-500 font-semibold mb-1">500 mL</span>
-                    <input
-                      type="number"
-                      required
-                      min={1}
-                      value={priceForm.p500}
-                      onChange={(e) => setPriceForm({ ...priceForm, p500: Number(e.target.value) })}
-                      className="w-full p-2 border border-slate-300 rounded text-slate-800 font-mono"
-                    />
-                  </div>
-                  <div>
-                    <span className="block text-slate-500 font-semibold mb-1">750 mL</span>
-                    <input
-                      type="number"
-                      required
-                      min={1}
-                      value={priceForm.p750}
-                      onChange={(e) => setPriceForm({ ...priceForm, p750: Number(e.target.value) })}
-                      className="w-full p-2 border border-slate-300 rounded text-slate-800 font-mono"
-                    />
-                  </div>
-                  <div>
-                    <span className="block text-slate-500 font-semibold mb-1">1000 mL</span>
-                    <input
-                      type="number"
-                      required
-                      min={1}
-                      value={priceForm.p1000}
-                      onChange={(e) => setPriceForm({ ...priceForm, p1000: Number(e.target.value) })}
-                      className="w-full p-2 border border-slate-300 rounded text-slate-800 font-mono"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex justify-end space-x-2 pt-3 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => setShowPriceModal(false)}
-                    className="px-4 py-2 border border-slate-300 rounded text-slate-700 hover:bg-slate-50 font-medium"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isSubmitting}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded font-medium shadow-sm disabled:opacity-50"
-                  >
-                    {isSubmitting ? 'Saving...' : 'Save Prices'}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {/* Modal: One-Time Credentials Display */}
-        {showCredentialsModal && oneTimeCredentials && (
-          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-            <div className="bg-white rounded-xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden">
-              <div className="bg-amber-600 p-4 text-white flex justify-between items-center">
-                <div className="flex items-center space-x-2">
-                  <KeyRound className="w-5 h-5" />
-                  <h3 className="font-bold text-sm">One-Time MQTT Credentials</h3>
-                </div>
-                <button onClick={() => setShowCredentialsModal(false)} className="text-white/80 hover:text-white">
-                  ✕
-                </button>
-              </div>
-
-              <div className="p-5 space-y-4 text-xs">
-                <div className="p-3 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg">
-                  <span className="font-bold">Important:</span> Copy this password now. It is shown only once and
-                  cannot be retrieved later. Add this user to your EMQX Cloud dashboard.
-                </div>
-
-                <div>
-                  <span className="block font-semibold text-slate-500 uppercase mb-1">MQTT Username</span>
-                  <div className="flex items-center space-x-2">
-                    <input
-                      type="text"
-                      readOnly
-                      value={oneTimeCredentials.username}
-                      className="w-full p-2 bg-slate-50 border border-slate-200 rounded text-slate-800 font-mono select-all"
-                    />
-                    <button
-                      onClick={() => navigator.clipboard.writeText(oneTimeCredentials.username)}
-                      className="p-2 bg-slate-100 hover:bg-slate-200 rounded text-slate-700"
-                      title="Copy Username"
-                    >
-                      <Copy className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <span className="block font-semibold text-slate-500 uppercase mb-1">MQTT Password</span>
-                  <div className="flex items-center space-x-2">
-                    <input
-                      type="text"
-                      readOnly
-                      value={oneTimeCredentials.password}
-                      className="w-full p-2 bg-slate-50 border border-slate-200 rounded text-slate-800 font-mono font-bold select-all"
-                    />
-                    <button
-                      onClick={() => navigator.clipboard.writeText(oneTimeCredentials.password)}
-                      className="p-2 bg-slate-100 hover:bg-slate-200 rounded text-slate-700"
-                      title="Copy Password"
-                    >
-                      <Copy className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex justify-end pt-3 border-t border-slate-100">
-                  <button
-                    onClick={() => setShowCredentialsModal(false)}
-                    className="px-4 py-2 bg-slate-900 hover:bg-black text-white rounded font-medium shadow-sm"
-                  >
-                    I Have Copied the Credentials
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-    </DashboardShell>
+export default function Page() {
+  return (
+    <AppShell>
+      <Machines />
+    </AppShell>
   );
 }
