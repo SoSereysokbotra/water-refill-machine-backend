@@ -31,7 +31,7 @@ STM32 (hardware, Keil) ─UART 115200─ ESP32 WROOM-32 (gateway) ─MQTT/TLS 88
 | 4 Fleet | ✅ | Hardware-checked (CFG price change, offline in 53 s) |
 | 5 Monitoring | ✅ | Telegram check passed 2026-11-20 on the laptop pilot (bot `@WaterRefilMachinebot`); alert reopen + retry fixes |
 | 6 Identity · 7 Reporting & dashboard · 8 Observability | ✅ | Built by teammate, **reviewed + fixed 2026-11-17** (broken migration, impersonation hole, public `/metrics`, …) |
-| 9 Production deployment | ⬜ | |
+| 9 Production deployment | 🟦 | PC part done + rehearsed 2026-11-30 (`infra/prod`, `deploy.yml`); servers/GitHub setup = `readmePhase9.md` |
 | 10 Hardening & go-live | ⬜ | Needs ≥ 8 weeks of pilot data |
 | 11 OTA updates | ⬜ | After go-live |
 

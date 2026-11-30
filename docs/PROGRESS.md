@@ -10,7 +10,7 @@
 | | |
 |---|---|
 | **Current phase** | **Phase 3.5: Early pilot 🟦** (laptop pilot running; ESP32 payment check passed 2026-11-17; weekly log open). Phase 3 needs STM32-reboot + 2 h offline check |
-| **Next action** | Keep the pilot running; weekly pilot notes. Parallel: Telegram check, ABA questions, STM32 UART |
+| **Next action** | Phase 9 server part (`readmePhase9.md`, needs a card/servers); pilot weekly notes; STM32 UART |
 | **Last updated** | 2026-11-30 by Claude |
 | **Last commit** | `15c0467` (merge of `feat/phase-3.5-pilot`) |
 
@@ -38,7 +38,7 @@ Status values: ⬜ Not started · 🟦 In progress · 🟨 Blocked / waiting · 
 | 6 | Identity | ✅ | AI Assistant (Antigravity) | 2026-11-14 | 2026-11-14 | `dc03412` |
 | 7 | Reporting & dashboard | ✅ | AI Assistant (Antigravity) | 2026-11-14 | 2026-11-14 | `9169499` |
 | 8 | Observability | ✅ | AI Assistant (Antigravity) | 2026-11-14 | 2026-11-14 | `ba06663` |
-| 9 | Production deployment | ⬜ | | | | |
+| 9 | Production deployment | 🟦 | Claude (PC part) | 2026-11-30 | | `feat/phase-9-prod-layout` |
 | 10 | Hardening & go-live | ⬜ | | | | |
 | 11 | OTA updates | ⬜ | | | | |
 
@@ -51,6 +51,11 @@ A phase is ✅ only when **every** Definition of Done item in the plan is ticked
 Copy the DoD of the current phase from the plan here and tick items as they are really done and tested.
 
 > **2026-11-17 review of Phases 6–8:** see the handoff note of that date — the Phase 7 migration did not apply on any database before the fix.
+
+### Phase 9: Production deployment (PC part done — servers needed, see `readmePhase9.md`)
+- [ ] Merge to `main` → staging automatically; production after approval — workflow + scripts written and linted; rolling deploy, rollback and Redis loss rehearsed on the PC; needs servers + GitHub environments
+- [ ] `[MANUAL CHECK]` Restore drill passed; connection count within budget at 10× load — restore drill passed with the real pilot backup (PC, 2026-11-30); repeat on the production server; 10× load still open
+- [x] `PROGRESS.md` updated with handoff note
 
 ### Phase 3.5: Early pilot (laptop / PC)
 - [x] `[MANUAL CHECK]` One machine taking (simulator) payments end to end on the pilot — 2026-11-17, real ESP32 + ABA sandbox on the laptop pilot: payment `mwk7dd2890fe15f6ef` PAID → DISPENSED (an earlier open payment was cancelled correctly by the new `pay/request`)
@@ -182,6 +187,26 @@ Add a new note at the top at the end of every session.
 **Needs from a person**
 - … / None
 ```
+
+---
+
+### 2026-11-30: Phase 9 PC part (Claude) — on `feat/phase-9-prod-layout`
+
+**Done this session**
+- Pilot backup: Windows task "WRM pilot backup" daily 10:30 (`%USERPROFILE%\wrm-backups`, 14 days); first backup made.
+- Images: `apps/dashboard/Dockerfile` (Next.js standalone, non-root, healthcheck); API image `MIGRATE_ON_START` (default true for the pilot, false in production).
+- `infra/prod/`: compose (api-1/api-2 `RUN_MODE=api`, worker, dashboard, redis AOF, caddy; profiles `local-db`, `tools`→`migrate`), Caddyfile (2 health-checked upstreams, dashboard + `/v1` on one host), `.env.prod.example`, scripts `deploy.sh` (backup → migrate once → rolling → smoke → automatic rollback), `backup.sh` (→ R2/S3), `restore-test.sh`, `harden-server.sh`. shellcheck clean.
+- `.github/workflows/deploy.yml` + `.github/actions/ssh-deploy`: build amd64+arm64 → GHCR (tag = SHA) → Trivy → staging → approval → production. Off until repo variable `DEPLOY_ENABLED=true`. actionlint clean.
+- **Graceful shutdown revisited** (HANDOFF item): MQTT unsubscribes → finishes in-flight messages → clean disconnect; BullMQ workers close in parallel; PostgreSQL disconnects last (`onApplicationShutdown`); bound by `SHUTDOWN_GRACE_MS` (1500 default, 10000 in production).
+- **Bug found by the rehearsal**: after Redis data loss (FLUSHALL) the sweep schedules were never recreated without a worker restart (the Phase 1 test re-registered them by hand). Fix: `SWEEP_RESYNC_SECONDS` (60) periodic re-upsert; test now relies on it (fails without the fix).
+- PC rehearsal (local Mosquitto, mock ABA): deploy v1 → rolling v2 under 20 simulated machines (1,480 requests → 1,480 payments, 0 lost, 0 duplicate) → broken image auto-rollback → Redis wipe recovered (schedules back in ~55 s, stale payments expired) → restore drill with the real pilot backup passed (6 s). All rehearsal containers/volumes/images removed.
+- Full suite 38 files / 261 tests green (one run failed only while the rehearsal backend shared the local Mosquitto).
+
+**Changed from the plan**
+- Prod files live in `infra/prod/` (Deployment §13 updated). No otel-agent container yet (Phase 8 Prometheus/Grafana configs exist; add when Grafana Cloud is chosen).
+- The worker also consumes MQTT (consumers are not gated by `RUN_MODE`); harmless (shared group, idempotent handlers).
+
+**Needs from a person** — `readmePhase9.md` Parts A–D (domain, 2 servers, managed DB, EMQX staging + per-device ACL, R2, GitHub environments/secrets, `DEPLOY_ENABLED`).
 
 ---
 
