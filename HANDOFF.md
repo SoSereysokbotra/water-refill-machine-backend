@@ -35,7 +35,7 @@ STM32 (hardware, Keil) ─UART 115200─ ESP32 WROOM-32 (gateway) ─MQTT/TLS 88
 | 10 Hardening & go-live | ⬜ | Needs ≥ 8 weeks of pilot data |
 | 11 OTA updates | ⬜ | After go-live |
 
-Firmware on the user's ESP32: **v0.5.1** (`firmware/esp32-gateway`). Full test suite: **35 files / 242 tests** green on `main`.
+Firmware on the user's ESP32: **v0.5.2** (`firmware/esp32-gateway`, Wi-Fi `KIT_Dormitory`, optional 2nd network). Full test suite: **35 files / 242 tests** green on `main`.
 
 ---
 

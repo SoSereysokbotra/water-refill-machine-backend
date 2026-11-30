@@ -53,8 +53,5 @@ export class ExpirePaymentHandler {
       },
       { retryOn: [ConflictError], attempts: 3 },
     );
-
-    // Best-effort close transaction with PayWay
-    await this.gateway.closeTransaction(cmd.tranId).catch(() => {});
   }
 }

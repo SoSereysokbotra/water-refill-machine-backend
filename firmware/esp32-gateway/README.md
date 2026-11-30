@@ -33,6 +33,7 @@ STM32 (control)  <--UART2 (GPIO16/17)-->  ESP32 (this)  <--MQTT/TLS 8883-->  EMQ
 1. Install **VS Code** + the **PlatformIO IDE** extension.
 2. Copy `include/secrets.example.h` to `include/secrets.h` (already done locally) and fill in:
    - `WIFI_SSID`, `WIFI_PASSWORD` — **2.4 GHz** Wi-Fi only
+   - optional `WIFI_SSID_2`, `WIFI_PASSWORD_2` — a second network (from v0.5.2 the ESP32 joins whichever known network is in range)
    - `MQTT_USERNAME`, `MQTT_PASSWORD` — the ESP32 user created in EMQX (**Access Control → Authentication**)
    - `MACHINE_ID` — e.g. `WRM-001`
 

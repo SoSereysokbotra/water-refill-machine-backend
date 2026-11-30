@@ -6,6 +6,7 @@ import { TracerService } from '../../../../platform/telemetry/tracer.service';
 import { Currency } from '../../domain/payment.types';
 import {
   CheckTransactionResult,
+  CloseTransactionResult,
   CreateQrInput,
   CreateQrResult,
   DuplicateTranIdError,
@@ -237,24 +238,27 @@ export class PayWayGatewayAdapter implements PaymentGateway {
     return executeCall();
   }
 
-  async closeTransaction(tranId: string): Promise<void> {
-    try {
-      const time = reqTime();
-      const hash = sign(`${time}${this.merchantId}${tranId}`, this.apiKey);
-      await this.postJson<any>(
-        '/api/payment-gateway/v1/payments/close-transaction',
-        {
-          req_time: time,
-          merchant_id: this.merchantId,
-          tran_id: tranId,
-          hash,
-        },
-        'close-transaction',
-      );
-    } catch (err: unknown) {
-      // Close transaction is best-effort until confirmed by ABA (C10.5)
-      this.logger.debug(`closeTransaction for ${tranId} completed with note: ${err instanceof Error ? err.message : String(err)}`);
+  /**
+   * Close (cancel) an unpaid ABA transaction so its QR can no longer be paid.
+   * ABA docs (confirmed by ABA, 2026-11-30): codes 00 success, 1 wrong hash, 5 not found, 26 invalid merchant.
+   * HTTP is 200 even on errors, so the body's status.code decides.
+   */
+  async closeTransaction(tranId: string): Promise<CloseTransactionResult> {
+    const time = reqTime();
+    const hash = sign(`${time}${this.merchantId}${tranId}`, this.apiKey);
+    const json = await this.postJson<any>(
+      '/api/payment-gateway/v1/payments/close-transaction',
+      { req_time: time, merchant_id: this.merchantId, tran_id: tranId, hash },
+      'close-transaction',
+    );
+    const code = String(json?.status?.code ?? '');
+    const message = String(json?.status?.message ?? '');
+    if (code === '00' || code === '0') return 'closed';
+    if (code === '5') return 'not_found';
+    if (code === '11' || code === '429') {
+      throw new GatewayUnavailableError(`PayWay unavailable for close-transaction (code ${code}): ${message}`);
     }
+    throw new GatewayRejectedError(`PayWay rejected close-transaction (code ${code}): ${message}`, json);
   }
 
   async refund(tranId: string, amount: number, currency: Currency): Promise<void> {

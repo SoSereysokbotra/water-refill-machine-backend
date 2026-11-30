@@ -33,6 +33,7 @@
 //   - Heartbeat telemetry counters: pending_outcomes, rejected_outcomes, dropped_outcomes
 #include <Arduino.h>
 #include <WiFi.h>
+#include <WiFiMulti.h>
 #include <WiFiClientSecure.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
@@ -42,7 +43,7 @@
 #include "secrets.h"
 #include "ca_cert.h"
 
-#define FW_VERSION          "0.5.1"
+#define FW_VERSION          "0.5.2"
 #define STM32_RX_PIN        16      // ESP32 RX2  <- STM32 TX
 #define STM32_TX_PIN        17      // ESP32 TX2  -> STM32 RX
 #define STM32_BAUD          115200
@@ -57,6 +58,7 @@
 
 HardwareSerial &stm32 = Serial2;
 WiFiClientSecure tls;
+WiFiMulti wifiMulti;   // up to 2 networks (secrets.h WIFI_SSID / WIFI_SSID_2): uses the strongest one in range
 PubSubClient mqtt(tls);
 Preferences prefs;
 
@@ -725,6 +727,15 @@ void ensureWifi() {
   }
   timeSynced = false;
   setNet(false);
+
+  // Not connected: try the known networks (blocks up to 4 s, at most every 10 s, only while offline)
+  static unsigned long lastWifiTry = 0;
+  if (lastWifiTry == 0 || millis() - lastWifiTry > 10000UL) {
+    lastWifiTry = millis();
+    if (wifiMulti.run(4000) == WL_CONNECTED) {
+      Serial.printf("[wifi] joined %s\n", WiFi.SSID().c_str());
+    }
+  }
 }
 
 void ensureMqtt() {
@@ -763,8 +774,10 @@ void setup() {
   loadNvsQueue();
 
   WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(true);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  wifiMulti.addAP(WIFI_SSID, WIFI_PASSWORD);
+#ifdef WIFI_SSID_2
+  wifiMulti.addAP(WIFI_SSID_2, WIFI_PASSWORD_2);
+#endif
 
   tls.setCACert(CA_CERT);
   mqtt.setServer(MQTT_HOST, MQTT_PORT);

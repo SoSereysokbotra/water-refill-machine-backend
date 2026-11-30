@@ -897,9 +897,15 @@ Only works for transactions **created in the last 7 days** (hence the reconcile 
 - **Never trust the body.** Read only `tran_id`, enqueue `payments.confirm`, and **always answer HTTP 200** (also for unknown, duplicate or malformed bodies). The job confirms the payment with **check-transaction (C10.3)**.
 - Callbacks can be lost. Sweeps and reconcile (B4.8) must work with the callback endpoint disabled (Phase 2 DoD).
 
-### C10.5 Not yet confirmed by ABA (see F3)
+### C10.5 ABA answers (2026-11-30) and what is still open
 
-Close-transaction, KHQR refund API, callback retry policy and source IPs, rate limits, KHR on the live account. Record the answers in **ADR-0009** and update this section.
+ABA answered F3 Q1–8 on 2026-11-30 (links to developer.payway.com.kh):
+- **Close-transaction** exists: `POST /api/payment-gateway/v1/payments/close-transaction`, fields `req_time, merchant_id, tran_id, hash` (hash = HMAC-SHA512 of `req_time+merchant_id+tran_id`, Base64). Codes `00` ok, `1` wrong hash, `5` not found, `26` invalid merchant. After close ABA rejects/reverses incoming payments and sends no callback. **Implemented** as an outbox handler on `PaymentCancelled`/`PaymentExpired` (never closes a transaction ABA already shows as paid). Sandbox-verified 2026-11-30: superseded QR → `closed`.
+- Duplicate `tran_id` → `403`, rejected (as built). Check code `6` = not found / not paid (as built). QR `lifetime` in minutes, minimum 3 (as built).
+- **Callbacks are NOT retried** by ABA; ABA whitelists our domain/IP. Polling + sweeps remain the primary confirmation path.
+- Transactions older than 7 days: `transaction-detail` (10 requests/min, cannot be raised) — not used yet.
+- **Refund API** exists (`/api/merchant-portal/merchant-access/online-transaction/refund`, RSA-encrypted `merchant_auth`, full/partial within 30 days, KHQR immediate). Not implemented: needs ABA's RSA public key + refund enabled on the merchant.
+- Still open: general rate limits for generate-qr/check-transaction (not published), KHR on the live account.
 
 ---
 
@@ -1517,7 +1523,7 @@ P11 (after go-live)                                                             
 
 ## F3 Open questions
 
-**For ABA integration support (sent in Phase 0; answers recorded in ADR-0008/0009):**
+**For ABA integration support (sent in Phase 0; answered 2026-11-30, see C10.5):**
 1. Does close-transaction exist for KHQR, what are its fields, and does it prevent a later payment? Can a `tran_id` that was never paid be closed?
 2. Confirm `generate-qr` code 403 for a duplicated `tran_id` (no second transaction created).
 3. Is check-transaction-2 limited to 7 days? Is there a settlement/report API by date range for daily reconciliation?

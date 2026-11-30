@@ -5,6 +5,9 @@
 // Wi-Fi (2.4 GHz only - ESP32 does not support 5 GHz)
 #define WIFI_SSID      "your-wifi-name"
 #define WIFI_PASSWORD  "your-wifi-password"
+// Optional second network: the ESP32 uses whichever known network is in range (strongest first)
+#define WIFI_SSID_2      "second-wifi-name"
+#define WIFI_PASSWORD_2  "second-wifi-password"
 
 // EMQX Cloud broker
 #define MQTT_HOST      "d41b5d19.ala.asia-southeast1.emqxsl.com"

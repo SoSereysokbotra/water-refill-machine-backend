@@ -5,6 +5,7 @@ import { SystemClock, TranIdGenerator } from '../../shared-kernel';
 import { PAYMENTS_REFUND_MONITORING } from './application/public/refund-monitoring.port';
 import {
   CancelPaymentHandler,
+  CloseAbaTransactionHandler,
   ClaimRefundCaseHandler,
   ConfirmPaymentHandler,
   CreatePaymentHandler,
@@ -27,6 +28,7 @@ import {
   PrismaPaymentRepository,
 } from './infrastructure';
 import {
+  AbaCloseHandlers,
   PaymentJobsProcessor,
   PaymentOutboxHandlers,
   PaymentsController,
@@ -73,6 +75,7 @@ import {
     ConfirmPaymentHandler,
     ExpirePaymentHandler,
     CancelPaymentHandler,
+    CloseAbaTransactionHandler,
     FailPaymentHandler,
     ProbePaymentHandler,
     RecordDispenseHandler,
@@ -87,6 +90,7 @@ import {
     DispensingSweep,
     // Interface components
     PaymentOutboxHandlers,
+    AbaCloseHandlers,
     PaymentsMqttConsumer,
     PaymentJobsProcessor,
   ],
