@@ -26,3 +26,6 @@ firmware/esp32-gateway/include/secrets.h
 firmware/esp32-gateway/.pio/
 esp32-gateway/include/secrets.h
 esp32-gateway/.pio/
+
+# Production deploy state on servers (infra/prod/scripts/deploy.sh)
+infra/prod/.release*

@@ -1,0 +1,124 @@
+# Phase 9 production / staging layout (Deployment §2–§3). One server:
+#   caddy (HTTPS) -> api-1 + api-2 (RUN_MODE=api) and dashboard;  worker (RUN_MODE=worker);  redis (AOF)
+# PostgreSQL is MANAGED (DATABASE_URL in .env). Profile "local-db" adds a PostgreSQL container for staging
+# without a managed database and for the PC rehearsal.
+#
+# Images come from GHCR, pinned by commit SHA (set by scripts/deploy.sh):
+#   WRM_API_IMAGE=ghcr.io/<owner>/wrm-api:<sha>   WRM_DASHBOARD_IMAGE=ghcr.io/<owner>/wrm-dashboard:<sha>
+# Migrations run ONCE per deploy via the "migrate" service (profile "tools"), never at container start.
+#
+# Connection budget (Plan B5): api 2 x 5 + worker 1 x 5 = 15 PostgreSQL connections (+1 for migrations).
+
+name: wrm
+
+x-app: &app
+  image: ${WRM_API_IMAGE:?WRM_API_IMAGE is not set}
+  restart: unless-stopped
+  env_file: .env
+  stop_grace_period: 45s # SHUTDOWN_GRACE_MS x 3 stages + margin
+  depends_on:
+    redis:
+      condition: service_healthy
+  networks: [internal]
+  logging:
+    driver: json-file
+    options: { max-size: '20m', max-file: '5' }
+
+x-app-env: &app-env
+  REDIS_URL: redis://redis:6379
+  MQTT_CA_FILE: /repo/certs/emqxsl-ca.crt
+  PORT: '3000'
+  MIGRATE_ON_START: 'false'
+  SHUTDOWN_GRACE_MS: '10000'
+
+services:
+  api-1:
+    <<: *app
+    environment:
+      <<: *app-env
+      RUN_MODE: api
+  api-2:
+    <<: *app
+    environment:
+      <<: *app-env
+      RUN_MODE: api
+  worker:
+    <<: *app
+    environment:
+      <<: *app-env
+      RUN_MODE: worker
+    healthcheck:
+      # no HTTP port in RUN_MODE=worker (the image HEALTHCHECK calls /health/live); restart policy covers crashes
+      disable: true
+
+  migrate:
+    <<: *app
+    profiles: [tools]
+    restart: 'no'
+    environment:
+      <<: *app-env
+      RUN_MODE: all
+    command: ['node_modules/.bin/prisma', 'migrate', 'deploy']
+
+  dashboard:
+    image: ${WRM_DASHBOARD_IMAGE:?WRM_DASHBOARD_IMAGE is not set}
+    restart: unless-stopped
+    networks: [internal]
+    logging:
+      driver: json-file
+      options: { max-size: '10m', max-file: '3' }
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes']
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    networks: [internal]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      API_HOST: ${API_HOST:?API_HOST is not set}
+      DASHBOARD_HOST: ${DASHBOARD_HOST:?DASHBOARD_HOST is not set}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    depends_on: [api-1, api-2, dashboard]
+    networks: [internal]
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: [local-db]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: wrm
+      POSTGRES_DB: wrm
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U wrm -d wrm']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [internal]
+
+volumes:
+  redisdata:
+  caddydata:
+  caddyconfig:
+  pgdata:
+
+networks:
+  internal:

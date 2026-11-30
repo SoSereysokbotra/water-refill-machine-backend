@@ -1,0 +1,34 @@
+# Production / staging HTTPS (Deployment §2). Caddy gets Let's Encrypt certificates automatically.
+# API_HOST and DASHBOARD_HOST come from .env, e.g. api.example.com / dashboard.example.com
+# (both DNS A records -> the server's static IP).
+
+# Two API instances; a stopped/restarting one is skipped (rolling deploys without failed requests)
+(api_upstream) {
+	reverse_proxy api-1:3000 api-2:3000 {
+		lb_policy round_robin
+		lb_try_duration 10s
+		lb_try_interval 250ms
+		health_uri /health/live
+		health_interval 5s
+		health_timeout 3s
+		fail_duration 30s
+	}
+}
+
+{$API_HOST} {
+	encode gzip
+	# /metrics is for Prometheus only (also protected by METRICS_TOKEN in the API)
+	respond /metrics 404
+	import api_upstream
+}
+
+# Dashboard and its API calls on ONE host name: the session cookie is first-party, no CORS
+{$DASHBOARD_HOST} {
+	encode gzip
+	handle /v1/* {
+		import api_upstream
+	}
+	handle {
+		reverse_proxy dashboard:3001
+	}
+}
