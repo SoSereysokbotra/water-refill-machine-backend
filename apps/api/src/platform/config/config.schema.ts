@@ -18,6 +18,8 @@ export const configSchema = z.object({
   MQTT_SHARED_GROUP: z.string().default('backend'),
   // Shutdown: how long MQTT handlers and queue jobs may finish before being cut (production: 10000)
   SHUTDOWN_GRACE_MS: z.coerce.number().int().min(0).default(1500),
+  // Worker re-registers the sweep schedules this often (recovers from Redis data loss without a restart)
+  SWEEP_RESYNC_SECONDS: z.coerce.number().int().min(1).default(60),
 
   PAYWAY_MODE: z.enum(['mock', 'sandbox', 'live']).default('mock'),
   PAYWAY_BASE_URL: z.string().url().default('https://checkout-sandbox.payway.com.kh'),
