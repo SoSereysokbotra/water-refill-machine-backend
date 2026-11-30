@@ -168,6 +168,38 @@ export function ruleLatePaymentDetected(data: { tranId: string; machineId: strin
   };
 }
 
+const ABA_ISSUE_TEXT: Record<string, string> = {
+  ABA_NOT_PAID: 'we recorded a payment but ABA shows none',
+  ABA_PAID_NOT_RECORDED: 'ABA shows a payment we recorded as unpaid',
+  AMOUNT_MISMATCH: 'amount differs from ABA',
+  CURRENCY_MISMATCH: 'currency differs from ABA',
+  REFUND_NOT_AT_ABA: 'marked refunded but ABA shows no refund',
+  REFUND_AMOUNT_MISMATCH: 'refund amount differs from ABA',
+  REFUNDED_AT_ABA_ONLY: 'ABA shows a refund our system does not know',
+};
+
+/** Nightly ABA reconciliation difference: one alert per payment */
+export function ruleAbaReconciliationMismatch(data: {
+  tranId: string;
+  machineId: string;
+  dbStatus: string;
+  abaStatus: string;
+  issues: string[];
+  critical: boolean;
+}): RuleResult {
+  const what = data.issues.map((i) => ABA_ISSUE_TEXT[i] ?? i).join('; ');
+  return {
+    action: 'raise',
+    alert: {
+      type: 'ABA_MISMATCH',
+      severity: data.critical ? 'critical' : 'warning',
+      dedupeKey: `aba-mismatch:${data.tranId}`,
+      message: `Payment ${data.tranId} on ${data.machineId}: ours ${data.dbStatus}, ABA ${data.abaStatus} - ${what}`,
+      machineId: data.machineId,
+    },
+  };
+}
+
 export function ruleConfigRejected(data: { machineId: string; fault: string }): RuleResult {
   return {
     action: 'raise',

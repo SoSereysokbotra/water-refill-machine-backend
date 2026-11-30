@@ -66,22 +66,22 @@ enum UserRole {
 }
 
 model Machine {
-  id              String         @id // e.g. "WRM-001"
-  name            String
-  location        String?
-  enabled         Boolean        @default(true)
-  currency        Currency       @default(USD)
-  firmware        String?
-  mqttUsername    String         @unique @map("mqtt_username")
-  lastSeenAt      DateTime?      @map("last_seen_at")
-  online          Boolean        @default(false)
-  lastStm32State  String?        @map("last_stm32_state")
-  pendingOutcomes      Int            @default(0) @map("pending_outcomes")
-  pendingOutcomesSince DateTime?      @map("pending_outcomes_since")
-  decommissionedAt     DateTime?      @map("decommissioned_at") // retired: never enabled again (Phase 4)
-  version              Int            @default(0)
-  createdAt            DateTime       @default(now()) @map("created_at")
-  updatedAt            DateTime       @updatedAt @map("updated_at")
+  id                   String    @id // e.g. "WRM-001"
+  name                 String
+  location             String?
+  enabled              Boolean   @default(true)
+  currency             Currency  @default(USD)
+  firmware             String?
+  mqttUsername         String    @unique @map("mqtt_username")
+  lastSeenAt           DateTime? @map("last_seen_at")
+  online               Boolean   @default(false)
+  lastStm32State       String?   @map("last_stm32_state")
+  pendingOutcomes      Int       @default(0) @map("pending_outcomes")
+  pendingOutcomesSince DateTime? @map("pending_outcomes_since")
+  decommissionedAt     DateTime? @map("decommissioned_at") // retired: never enabled again (Phase 4)
+  version              Int       @default(0)
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
 
   prices   MachinePrice[]
   payments Payment[]
@@ -126,16 +126,36 @@ model Payment {
   createdAt           DateTime      @default(now()) @map("created_at")
   updatedAt           DateTime      @updatedAt @map("updated_at")
 
-  machine    Machine        @relation(fields: [machineId], references: [id], onDelete: Restrict)
-  events     PaymentEvent[]
-  dispense   Dispense?
-  refundCase RefundCase?
+  machine           Machine            @relation(fields: [machineId], references: [id], onDelete: Restrict)
+  events            PaymentEvent[]
+  dispense          Dispense?
+  refundCase        RefundCase?
+  abaReconciliation AbaReconciliation?
 
   @@unique([machineId, requestId])
   @@index([status, nextAbaCheckAt])
   @@index([status, paidAt])
   @@index([machineId, createdAt])
   @@map("payments")
+}
+
+/// Nightly comparison of a finished payment with ABA transaction-detail (one row per payment, written once).
+/// result: ok | mismatch | error. Amounts in minor units (USD cents / KHR).
+model AbaReconciliation {
+  tranId         String        @id @map("tran_id")
+  checkedAt      DateTime      @map("checked_at")
+  result         String
+  issues         String[]
+  dbStatus       PaymentStatus @map("db_status")
+  abaStatus      String?       @map("aba_status")
+  abaAmountMinor Int?          @map("aba_amount_minor")
+  abaRefundMinor Int?          @map("aba_refund_minor")
+  error          String?
+
+  payment Payment @relation(fields: [tranId], references: [tranId], onDelete: Cascade)
+
+  @@index([result, checkedAt])
+  @@map("aba_reconciliations")
 }
 
 model PaymentEvent {
@@ -269,32 +289,32 @@ model Alert {
 }
 
 model User {
-  id           String    @id @default(uuid())
-  email        String    @unique
-  passwordHash String    @map("password_hash")
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String   @map("password_hash")
   name         String
-  role         UserRole  @default(viewer)
-  totpSecret   String?   @map("totp_secret")
-  totpEnabled  Boolean   @default(false) @map("totp_enabled")
-  enabled      Boolean   @default(true)
-  createdAt    DateTime  @default(now()) @map("created_at")
-  updatedAt    DateTime  @updatedAt @map("updated_at")
+  role         UserRole @default(viewer)
+  totpSecret   String?  @map("totp_secret")
+  totpEnabled  Boolean  @default(false) @map("totp_enabled")
+  enabled      Boolean  @default(true)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
 
-  sessions     Session[]
+  sessions Session[]
 
   @@map("users")
 }
 
 model Session {
-  id         String    @id @default(uuid())
-  userId     String    @map("user_id")
-  tokenHash  String    @unique @map("token_hash")
-  expiresAt  DateTime  @map("expires_at")
-  ipAddress  String?   @map("ip_address")
-  userAgent  String?   @map("user_agent")
-  createdAt  DateTime  @default(now()) @map("created_at")
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  tokenHash String   @unique @map("token_hash")
+  expiresAt DateTime @map("expires_at")
+  ipAddress String?  @map("ip_address")
+  userAgent String?  @map("user_agent")
+  createdAt DateTime @default(now()) @map("created_at")
 
-  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([expiresAt])

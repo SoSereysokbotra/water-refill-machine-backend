@@ -16,6 +16,7 @@ import {
   PaymentsSweep,
   ProbePaymentHandler,
   ReconcileSweep,
+  AbaDailyReconcileSweep,
   RecordDispenseHandler,
   RejectRefundHandler,
   ReopenRefundHandler,
@@ -87,6 +88,7 @@ import {
     // Sweeps
     PaymentsSweep,
     ReconcileSweep,
+    AbaDailyReconcileSweep,
     DispensingSweep,
     // Interface components
     PaymentOutboxHandlers,
@@ -122,6 +124,7 @@ export class PaymentsModule implements OnModuleInit {
     @Inject(PaymentsSweep) private readonly paymentsSweep: PaymentsSweep,
     @Inject(ReconcileSweep) private readonly reconcileSweep: ReconcileSweep,
     @Inject(DispensingSweep) private readonly dispensingSweep: DispensingSweep,
+    @Inject(AbaDailyReconcileSweep) private readonly abaDailySweep: AbaDailyReconcileSweep,
   ) {}
 
   onModuleInit(): void {
@@ -146,6 +149,14 @@ export class PaymentsModule implements OnModuleInit {
       everyMs: typeof this.dispensingSweep.cronOrInterval === 'number' ? this.dispensingSweep.cronOrInterval : 30000,
       processor: async () => {
         await this.dispensingSweep.execute();
+      },
+    });
+
+    this.sweepsScheduler.registerSchedule({
+      name: this.abaDailySweep.name,
+      everyMs: 60_000,
+      processor: async () => {
+        await this.abaDailySweep.execute();
       },
     });
   }

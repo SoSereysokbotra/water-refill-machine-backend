@@ -13,7 +13,9 @@ import {
   GatewayRejectedError,
   GatewayUnavailableError,
   PaymentGateway,
+  TransactionDetail,
 } from '../../domain/ports/payment-gateway.port';
+import { CircuitBreaker, CircuitState } from './circuit-breaker';
 
 function reqTime(date = new Date()): string {
   return date.toISOString().replace(/[-:T]/g, '').slice(0, 14);
@@ -30,6 +32,8 @@ export class PayWayGatewayAdapter implements PaymentGateway {
   private readonly merchantId: string;
   private readonly apiKey: string;
   private readonly callbackUrl: string;
+  /** Plan B4.5: 5 "ABA unavailable" failures within 30 s -> refuse calls for 30 s, then one trial call */
+  readonly breaker: CircuitBreaker;
 
   constructor(
     @Inject(ConfigService) private readonly config: ConfigService,
@@ -40,6 +44,33 @@ export class PayWayGatewayAdapter implements PaymentGateway {
     this.merchantId = this.config.get('PAYWAY_MERCHANT_ID');
     this.apiKey = this.config.get('PAYWAY_API_KEY');
     this.callbackUrl = this.config.get('PAYWAY_CALLBACK_URL') || '';
+    this.breaker = new CircuitBreaker({
+      failureThreshold: 5,
+      windowMs: 30_000,
+      openMs: 30_000,
+      onStateChange: (state: CircuitState) => {
+        this.metrics?.setAbaCircuitState(state === 'closed' ? 0 : state === 'half-open' ? 1 : 2);
+        if (state === 'open') this.logger.error('ABA circuit OPEN: ABA unavailable, calls refused for 30 s');
+        else if (state === 'closed') this.logger.log('ABA circuit closed: ABA reachable again');
+        else this.logger.warn('ABA circuit half-open: trying one call');
+      },
+    });
+  }
+
+  /** Every ABA call goes through the breaker. Only GatewayUnavailableError counts as a failure. */
+  private async guarded<T>(operation: string, call: () => Promise<T>): Promise<T> {
+    if (!this.breaker.tryAcquire()) {
+      throw new GatewayUnavailableError(`PayWay circuit open: ${operation} not sent (ABA was unavailable)`);
+    }
+    try {
+      const result = await call();
+      this.breaker.onSuccess();
+      return result;
+    } catch (err) {
+      if (err instanceof GatewayUnavailableError) this.breaker.onFailure();
+      else this.breaker.onSuccess(); // ABA answered (business rejection / duplicate): it is reachable
+      throw err;
+    }
   }
 
   private async postJson<T>(path: string, body: Record<string, unknown>, operation = 'unknown'): Promise<T> {
@@ -164,11 +195,11 @@ export class PayWayGatewayAdapter implements PaymentGateway {
         span.setAttribute('wrm.tran_id', input.tranId);
         span.setAttribute('wrm.amount', input.amount);
         span.setAttribute('wrm.currency', input.currency);
-        return executeCall();
+        return this.guarded('generate-qr', executeCall);
       });
     }
 
-    return executeCall();
+    return this.guarded('generate-qr', executeCall);
   }
 
   async checkTransaction(tranId: string): Promise<CheckTransactionResult> {
@@ -231,11 +262,11 @@ export class PayWayGatewayAdapter implements PaymentGateway {
     if (this.tracer) {
       return this.tracer.startActiveSpan('aba.check_transaction', async (span) => {
         span.setAttribute('wrm.tran_id', tranId);
-        return executeCall();
+        return this.guarded('check-transaction', executeCall);
       });
     }
 
-    return executeCall();
+    return this.guarded('check-transaction', executeCall);
   }
 
   /**
@@ -244,21 +275,59 @@ export class PayWayGatewayAdapter implements PaymentGateway {
    * HTTP is 200 even on errors, so the body's status.code decides.
    */
   async closeTransaction(tranId: string): Promise<CloseTransactionResult> {
-    const time = reqTime();
-    const hash = sign(`${time}${this.merchantId}${tranId}`, this.apiKey);
-    const json = await this.postJson<any>(
-      '/api/payment-gateway/v1/payments/close-transaction',
-      { req_time: time, merchant_id: this.merchantId, tran_id: tranId, hash },
-      'close-transaction',
-    );
-    const code = String(json?.status?.code ?? '');
-    const message = String(json?.status?.message ?? '');
-    if (code === '00' || code === '0') return 'closed';
-    if (code === '5') return 'not_found';
-    if (code === '11' || code === '429') {
-      throw new GatewayUnavailableError(`PayWay unavailable for close-transaction (code ${code}): ${message}`);
-    }
-    throw new GatewayRejectedError(`PayWay rejected close-transaction (code ${code}): ${message}`, json);
+    return this.guarded('close-transaction', async () => {
+      const time = reqTime();
+      const hash = sign(`${time}${this.merchantId}${tranId}`, this.apiKey);
+      const json = await this.postJson<any>(
+        '/api/payment-gateway/v1/payments/close-transaction',
+        { req_time: time, merchant_id: this.merchantId, tran_id: tranId, hash },
+        'close-transaction',
+      );
+      const code = String(json?.status?.code ?? '');
+      const message = String(json?.status?.message ?? '');
+      if (code === '00' || code === '0') return 'closed';
+      if (code === '5') return 'not_found';
+      if (code === '11' || code === '429') {
+        throw new GatewayUnavailableError(`PayWay unavailable for close-transaction (code ${code}): ${message}`);
+      }
+      throw new GatewayRejectedError(`PayWay rejected close-transaction (code ${code}): ${message}`, json);
+    });
+  }
+
+  /**
+   * ABA transaction-detail (confirmed by ABA 2026-11-30): any past transaction, max 10 requests/minute.
+   * Codes: 00 ok, 6 not found, 5 wrong hash, 8 invalid merchant, 11 internal error, 429 rate limit.
+   */
+  async getTransactionDetail(tranId: string): Promise<TransactionDetail> {
+    return this.guarded('transaction-detail', async () => {
+      const time = reqTime();
+      const hash = sign(`${time}${this.merchantId}${tranId}`, this.apiKey);
+      const json = await this.postJson<any>(
+        '/api/payment-gateway/v1/payments/transaction-detail',
+        { req_time: time, merchant_id: this.merchantId, tran_id: tranId, hash },
+        'transaction-detail',
+      );
+      const code = String(json?.status?.code ?? '');
+      const message = String(json?.status?.message ?? '');
+      if (code === '6') return { found: false };
+      if (code === '11' || code === '429') {
+        throw new GatewayUnavailableError(`PayWay unavailable for transaction-detail (code ${code}): ${message}`);
+      }
+      if (code !== '00' && code !== '0') {
+        throw new GatewayRejectedError(`PayWay rejected transaction-detail (code ${code}): ${message}`, json);
+      }
+      const d = json?.data ?? {};
+      const num = (v: unknown) => (v === undefined || v === null || v === '' ? undefined : Number(v));
+      return {
+        found: true,
+        paymentStatusCode: num(d.payment_status_code),
+        paymentStatus: d.payment_status,
+        paymentAmount: num(d.payment_amount) ?? num(d.original_amount),
+        refundAmount: num(d.refund_amount) ?? 0,
+        currency: d.payment_currency ?? d.original_currency,
+        apv: d.apv,
+      };
+    });
   }
 
   async refund(tranId: string, amount: number, currency: Currency): Promise<void> {
