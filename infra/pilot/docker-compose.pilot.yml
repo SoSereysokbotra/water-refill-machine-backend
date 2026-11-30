@@ -10,7 +10,7 @@ services:
       context: ../..
       dockerfile: apps/api/Dockerfile
     image: wrm-api:pilot
-    restart: unless-stopped
+    restart: always
     env_file: .env
     environment:
       # fixed for this layout (do not override in .env)
@@ -32,7 +32,7 @@ services:
 
   postgres:
     image: postgres:16-alpine
-    restart: unless-stopped
+    restart: always
     environment:
       POSTGRES_USER: wrm
       POSTGRES_DB: wrm
@@ -48,7 +48,7 @@ services:
 
   redis:
     image: redis:7-alpine
-    restart: unless-stopped
+    restart: always
     command: ['redis-server', '--appendonly', 'yes']
     volumes:
       - redisdata:/data
@@ -61,7 +61,7 @@ services:
 
   caddy:
     image: caddy:2
-    restart: unless-stopped
+    restart: always
     ports:
       - '80:80'
       - '443:443'

@@ -19,7 +19,7 @@ services:
   tunnel:
     image: cloudflare/cloudflared:2024.12.2
     profiles: [tunnel]
-    restart: unless-stopped
+    restart: always
     command: tunnel --no-autoupdate --url http://caddy:80
     depends_on: [caddy]
     networks: [internal]
