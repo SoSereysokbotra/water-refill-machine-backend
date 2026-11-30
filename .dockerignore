@@ -13,6 +13,5 @@ firmware
 esp32-gateway
 backend
 backend-prototype
-apps/dashboard
 infra
 *.md

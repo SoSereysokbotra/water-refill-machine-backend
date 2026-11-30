@@ -1,7 +1,11 @@
+import path from 'node:path';
 import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  // Docker image (apps/dashboard/Dockerfile): self-contained server in .next/standalone
+  output: 'standalone',
+  outputFileTracingRoot: path.join(__dirname, '../..'),
   async rewrites() {
     return [
       {

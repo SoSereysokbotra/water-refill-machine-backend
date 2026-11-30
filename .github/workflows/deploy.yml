@@ -1,0 +1,141 @@
+# Phase 9 release pipeline (Deployment §4):
+#   CI green on main -> build images (tag = commit SHA) -> push GHCR -> scan
+#   -> deploy STAGING automatically -> manual approval -> deploy PRODUCTION (backup, migrate, rolling, rollback)
+#
+# One-time GitHub setup ([HUMAN], see readmePhase9.md):
+#   Settings -> Environments: "staging" and "production" (production: Required reviewers = you)
+#   Secrets per environment:
+#     SSH_HOST, SSH_USER, SSH_PRIVATE_KEY   server login (deploy user, key only)
+#     SSH_KNOWN_HOSTS                       output of: ssh-keyscan <SSH_HOST>
+#     ENV_FILE                              full content of infra/prod/.env for that environment
+#   Each server: repo cloned at /opt/wrm/water-refill-machine with a read-only deploy key.
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      skip_production:
+        description: Deploy to staging only
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+jobs:
+  build:
+    name: Build & push images
+    # Off until the servers exist: repository variable DEPLOY_ENABLED=true (Settings -> Variables -> Actions)
+    if: vars.DEPLOY_ENABLED == 'true' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    outputs:
+      api_image: ${{ steps.names.outputs.api }}
+      dashboard_image: ${{ steps.names.outputs.dashboard }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+
+      - id: names
+        run: |
+          owner="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          echo "api=ghcr.io/$owner/wrm-api:$SHA" >> "$GITHUB_OUTPUT"
+          echo "dashboard=ghcr.io/$owner/wrm-dashboard:$SHA" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # amd64 for a usual VPS, arm64 for Oracle Ampere
+      - name: API image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.names.outputs.api }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,scope=api,mode=max
+
+      - name: Dashboard image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/dashboard/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.names.outputs.dashboard }}
+          cache-from: type=gha,scope=dashboard
+          cache-to: type=gha,scope=dashboard,mode=max
+
+      - name: Scan API image (critical, fixable)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ steps.names.outputs.api }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+
+  staging:
+    name: Deploy staging
+    needs: build
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - name: Deploy
+        uses: ./.github/actions/ssh-deploy
+        with:
+          ssh_host: ${{ secrets.SSH_HOST }}
+          ssh_user: ${{ secrets.SSH_USER }}
+          ssh_private_key: ${{ secrets.SSH_PRIVATE_KEY }}
+          ssh_known_hosts: ${{ secrets.SSH_KNOWN_HOSTS }}
+          env_file: ${{ secrets.ENV_FILE }}
+          registry_user: ${{ github.actor }}
+          registry_token: ${{ secrets.GITHUB_TOKEN }}
+          sha: ${{ env.SHA }}
+          api_image: ${{ needs.build.outputs.api_image }}
+          dashboard_image: ${{ needs.build.outputs.dashboard_image }}
+
+  production:
+    name: Deploy production (after approval)
+    needs: [build, staging]
+    if: ${{ !inputs.skip_production }}
+    runs-on: ubuntu-latest
+    environment: production   # Required reviewers = manual approval
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - name: Deploy
+        uses: ./.github/actions/ssh-deploy
+        with:
+          ssh_host: ${{ secrets.SSH_HOST }}
+          ssh_user: ${{ secrets.SSH_USER }}
+          ssh_private_key: ${{ secrets.SSH_PRIVATE_KEY }}
+          ssh_known_hosts: ${{ secrets.SSH_KNOWN_HOSTS }}
+          env_file: ${{ secrets.ENV_FILE }}
+          registry_user: ${{ github.actor }}
+          registry_token: ${{ secrets.GITHUB_TOKEN }}
+          sha: ${{ env.SHA }}
+          api_image: ${{ needs.build.outputs.api_image }}
+          dashboard_image: ${{ needs.build.outputs.dashboard_image }}

@@ -79,7 +79,7 @@ export class TelegramNotifierService implements OnModuleInit, OnModuleDestroy {
           setTimeout(() => {
             this.worker?.close(true).catch(() => {});
             resolve();
-          }, 1000),
+          }, this.config.get('SHUTDOWN_GRACE_MS')),
         ),
       ]);
     }

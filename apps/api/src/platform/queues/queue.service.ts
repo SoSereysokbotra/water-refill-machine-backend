@@ -80,19 +80,23 @@ export class QueueService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy() {
-    this.logger.log('Closing all BullMQ workers and queues...');
-    for (const [name, worker] of this.workers.entries()) {
-      this.logger.log(`Closing worker [${name}]...`);
-      await Promise.race([
-        worker.close(),
-        new Promise<void>((resolve) =>
-          setTimeout(() => {
-            worker.close(true).catch(() => {});
-            resolve();
-          }, 1500),
-        ),
-      ]);
-    }
+    // Workers stop taking jobs and finish the running ones (up to SHUTDOWN_GRACE_MS, all in parallel);
+    // anything cut off is retried by BullMQ on the next start.
+    const graceMs = this.config.get('SHUTDOWN_GRACE_MS');
+    this.logger.log(`Closing ${this.workers.size} BullMQ workers (grace ${graceMs} ms)...`);
+    await Promise.all(
+      [...this.workers.values()].map((worker) =>
+        Promise.race([
+          worker.close(),
+          new Promise<void>((resolve) =>
+            setTimeout(() => {
+              worker.close(true).catch(() => {});
+              resolve();
+            }, graceMs),
+          ),
+        ]),
+      ),
+    );
     for (const queue of this.queues.values()) {
       await queue.close();
     }

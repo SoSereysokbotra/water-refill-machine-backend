@@ -6,7 +6,7 @@
 |---|---|
 | **Status** | Target deployment plan |
 | **Region** | Singapore (closest to Cambodia) |
-| **Last updated** | 2026-11-06 |
+| **Last updated** | 2026-11-30 (§13: Phase 9 files) |
 
 ---
 
@@ -238,15 +238,21 @@ The architecture (stateless API, outbox, shared subscriptions) supports each ste
 ```text
 infra/
 ├── docker-compose.yml          local dev: postgres, redis, mosquitto
-├── docker-compose.prod.yml     api x2, worker, dashboard, redis, caddy, otel-agent
-├── Caddyfile
-└── scripts/
-    ├── deploy.sh               pull images, migrate, rolling restart, health check, rollback
-    ├── backup.sh
-    └── restore-test.sh
+├── pilot/                      Phase 3.5 pilot (one server or the laptop)
+└── prod/                       Phase 9 (guide: readmePhase9.md)
+    ├── docker-compose.prod.yml api-1 + api-2, worker, dashboard, redis, caddy (+ postgres profile local-db, migrate profile tools)
+    ├── Caddyfile               api.* → api-1/api-2 (health-checked); dashboard.* → dashboard, /v1/* → api
+    ├── .env.prod.example
+    └── scripts/
+        ├── deploy.sh           pull, backup, migrate once, rolling restart, smoke test, automatic rollback
+        ├── backup.sh           pg_dump → local + R2/S3
+        ├── restore-test.sh     monthly drill into a throwaway container
+        └── harden-server.sh    ufw, SSH keys only, fail2ban, unattended-upgrades, Docker
+apps/api/Dockerfile, apps/dashboard/Dockerfile
 .github/workflows/
-├── ci.yml                      lint, typecheck, boundaries, tests, image scan
-└── deploy.yml                  build → staging → approval → production
+├── ci.yml                      lint, typecheck, boundaries, tests
+└── deploy.yml                  build (amd64+arm64) → GHCR → Trivy → staging → approval → production
+.github/actions/ssh-deploy/     writes .env from the environment secret and runs deploy.sh over SSH
 ```
 
 ---

@@ -18,6 +18,8 @@ export class MqttService implements OnModuleInit, OnModuleDestroy {
   private readonly handlers = new Map<string, MqttMessageHandler[]>();
   private isConnected = false;
   private pendingSubscriptions: Promise<void> = Promise.resolve();
+  private readonly subscribedTopics = new Set<string>();
+  private readonly inFlight = new Set<Promise<void>>();
 
   constructor(@Inject(ConfigService) private readonly config: ConfigService) {}
 
@@ -64,8 +66,9 @@ export class MqttService implements OnModuleInit, OnModuleDestroy {
       this.logger.error(`MQTT error: ${err.message}`, err.stack);
     });
 
-    this.client.on('message', async (topic, payload) => {
-      await this.dispatch(topic, payload);
+    this.client.on('message', (topic, payload) => {
+      const work = this.dispatch(topic, payload).finally(() => this.inFlight.delete(work));
+      this.inFlight.add(work);
     });
   }
 
@@ -129,6 +132,7 @@ export class MqttService implements OnModuleInit, OnModuleDestroy {
           reject(err);
         } else {
           this.logger.log(`Subscribed to MQTT topic [${fullTopic}]`);
+          this.subscribedTopics.add(fullTopic);
           resolve();
         }
       });
@@ -183,23 +187,37 @@ export class MqttService implements OnModuleInit, OnModuleDestroy {
     return patternParts.length === topicParts.length;
   }
 
+  /**
+   * Graceful shutdown (rolling deploys): 1) unsubscribe, so the broker hands new messages to the other backend
+   * instances of the shared group; 2) let messages already received finish (DB is closed later, in
+   * onApplicationShutdown); 3) disconnect cleanly. Each step is bounded by SHUTDOWN_GRACE_MS.
+   */
   async onModuleDestroy() {
     if (!this.client) return;
+    const graceMs = this.config.get('SHUTDOWN_GRACE_MS');
+    const within = <T>(p: Promise<T>) =>
+      Promise.race([p.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), graceMs))]);
+
+    if (this.isConnected && this.subscribedTopics.size > 0) {
+      this.logger.log(`Unsubscribing from ${this.subscribedTopics.size} MQTT topics...`);
+      const topics = [...this.subscribedTopics];
+      await within(new Promise<void>((resolve) => this.client.unsubscribe(topics, () => resolve())));
+    }
+
+    if (this.inFlight.size > 0) {
+      this.logger.log(`Waiting for ${this.inFlight.size} MQTT message(s) to finish...`);
+      if (!(await within(Promise.allSettled([...this.inFlight])))) {
+        this.logger.warn(`${this.inFlight.size} MQTT message(s) still running after ${graceMs} ms`);
+      }
+    }
+
     this.logger.log('Disconnecting from MQTT broker...');
-    return new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        try {
-          this.client?.end(true);
-        } catch {
-          // ignore
-        }
-        resolve();
-      }, 1000);
-      this.client.end(true, {}, () => {
-        clearTimeout(timer);
-        this.logger.log('MQTT client closed.');
-        resolve();
-      });
-    });
+    const closed = await within(new Promise<void>((resolve) => this.client.end(false, {}, () => resolve())));
+    if (!closed) {
+      this.client.end(true);
+      this.logger.warn('MQTT client force-closed.');
+    } else {
+      this.logger.log('MQTT client closed.');
+    }
   }
 }

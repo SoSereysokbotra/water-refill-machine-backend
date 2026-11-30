@@ -1,0 +1,43 @@
+name: SSH deploy
+description: Write .env on the server, check out the release commit, log in to GHCR and run infra/prod/scripts/deploy.sh
+inputs:
+  ssh_host: { required: true }
+  ssh_user: { required: true }
+  ssh_private_key: { required: true }
+  ssh_known_hosts: { required: true }
+  env_file: { required: true }
+  registry_user: { required: true }
+  registry_token: { required: true }
+  sha: { required: true }
+  api_image: { required: true }
+  dashboard_image: { required: true }
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        SSH_KEY: ${{ inputs.ssh_private_key }}
+        KNOWN_HOSTS: ${{ inputs.ssh_known_hosts }}
+      run: |
+        mkdir -p ~/.ssh && chmod 700 ~/.ssh
+        printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+        printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+    - shell: bash
+      env:
+        TARGET: ${{ inputs.ssh_user }}@${{ inputs.ssh_host }}
+        ENV_FILE: ${{ inputs.env_file }}
+        REGISTRY_USER: ${{ inputs.registry_user }}
+        REGISTRY_TOKEN: ${{ inputs.registry_token }}
+        SHA: ${{ inputs.sha }}
+        API_IMAGE: ${{ inputs.api_image }}
+        DASHBOARD_IMAGE: ${{ inputs.dashboard_image }}
+      run: |
+        set -euo pipefail
+        SSH="ssh -i $HOME/.ssh/deploy_key -o BatchMode=yes $TARGET"
+        REPO=/opt/wrm/water-refill-machine
+        # secrets go through stdin, never the command line
+        printf '%s\n' "$ENV_FILE" | $SSH "umask 077 && cat > $REPO/infra/prod/.env"
+        printf '%s' "$REGISTRY_TOKEN" | $SSH "docker login ghcr.io -u '$REGISTRY_USER' --password-stdin >/dev/null"
+        $SSH "cd $REPO && git fetch --quiet origin && git checkout --quiet --detach '$SHA' \
+          && bash infra/prod/scripts/deploy.sh '$API_IMAGE' '$DASHBOARD_IMAGE'"
+        $SSH "docker logout ghcr.io >/dev/null"
