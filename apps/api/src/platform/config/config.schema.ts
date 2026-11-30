@@ -16,6 +16,8 @@ export const configSchema = z.object({
   MQTT_PASSWORD: z.string().default('password123'),
   MQTT_CA_FILE: z.string().optional(),
   MQTT_SHARED_GROUP: z.string().default('backend'),
+  // Shutdown: how long MQTT handlers and queue jobs may finish before being cut (production: 10000)
+  SHUTDOWN_GRACE_MS: z.coerce.number().int().min(0).default(1500),
 
   PAYWAY_MODE: z.enum(['mock', 'sandbox', 'live']).default('mock'),
   PAYWAY_BASE_URL: z.string().url().default('https://checkout-sandbox.payway.com.kh'),
