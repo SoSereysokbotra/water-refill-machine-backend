@@ -903,7 +903,8 @@ ABA answered F3 Q1–8 on 2026-11-30 (links to developer.payway.com.kh):
 - **Close-transaction** exists: `POST /api/payment-gateway/v1/payments/close-transaction`, fields `req_time, merchant_id, tran_id, hash` (hash = HMAC-SHA512 of `req_time+merchant_id+tran_id`, Base64). Codes `00` ok, `1` wrong hash, `5` not found, `26` invalid merchant. After close ABA rejects/reverses incoming payments and sends no callback. **Implemented** as an outbox handler on `PaymentCancelled`/`PaymentExpired` (never closes a transaction ABA already shows as paid). Sandbox-verified 2026-11-30: superseded QR → `closed`.
 - Duplicate `tran_id` → `403`, rejected (as built). Check code `6` = not found / not paid (as built). QR `lifetime` in minutes, minimum 3 (as built).
 - **Callbacks are NOT retried** by ABA; ABA whitelists our domain/IP. Polling + sweeps remain the primary confirmation path.
-- Transactions older than 7 days: `transaction-detail` (10 requests/min, cannot be raised) — not used yet.
+- `transaction-detail` (any age, 10 requests/min, cannot be raised): **implemented** as the nightly ABA reconciliation (`sweep.aba-daily-reconcile`, 8/min, payments of the previous 7 days before today 00:00 Phnom Penh; table `aba_reconciliations`; differences → `ABA_MISMATCH` alert; late approvals → REFUND_REVIEW). Sandbox-verified 2026-11-30: paid → APPROVED + amount + apv; a closed QR reports **PENDING** (amount 0), not CANCELLED; unknown → code 6.
+- **Circuit breaker** (B4.5) implemented in the adapter (own small class instead of opossum): 5 unavailable / 30 s → open 30 s → one trial; metric `wrm_aba_circuit_state`.
 - **Refund API** exists (`/api/merchant-portal/merchant-access/online-transaction/refund`, RSA-encrypted `merchant_auth`, full/partial within 30 days, KHQR immediate). Not implemented: needs ABA's RSA public key + refund enabled on the merchant.
 - Still open: general rate limits for generate-qr/check-transaction (not published), KHR on the live account.
 

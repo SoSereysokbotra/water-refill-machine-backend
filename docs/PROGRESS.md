@@ -190,6 +190,23 @@ Add a new note at the top at the end of every session.
 
 ---
 
+### 2026-11-30: ABA circuit breaker + nightly ABA reconciliation (Claude) — on `feat/aba-breaker-reconciliation`
+
+**Done this session**
+- **Circuit breaker** (Plan B4.5): `CircuitBreaker` in the PayWay adapter around generate-qr, check, close and transaction-detail; only `GatewayUnavailableError` (network, timeout, ABA 8/11/429) counts; 5 / 30 s → open 30 s → one trial; sets `wrm_aba_circuit_state`, logs open/close.
+- **Nightly ABA reconciliation** (user approved the new table): migration `20261130113325_aba_reconciliations`; `getTransactionDetail` (adapter + mock); rules `compareWithAba` (ABA_NOT_PAID, ABA_PAID_NOT_RECORDED, AMOUNT/CURRENCY_MISMATCH, REFUND_NOT_AT_ABA, REFUND_AMOUNT_MISMATCH, REFUNDED_AT_ABA_ONLY); `AbaDailyReconcileSweep` every minute, 8 per run; event `payments.AbaReconciliationMismatch` → alert `ABA_MISMATCH` (critical for money-loss issues) → Telegram; a late approval goes through the normal late-payment path.
+- Real sandbox check on the pilot: paid payment → APPROVED 0.15 USD + apv; closed QR → PENDING; unknown → not found. Pilot DB migrated.
+- Docker Desktop lost all containers created today once more (engine restart; volumes intact, pilot data complete). A Docker Desktop restart fixed a stale port; dev infra recreated.
+- Full suite 41 files / 281 tests green.
+
+**Changed from the plan**
+- Breaker is a small in-house class (no opossum dependency) — same policy, simpler to test with a fake clock.
+
+**Known issues**
+- Docker Desktop on the user's PC loses recently created containers after an engine restart (twice on 2026-11-30). Pilot restarts by `laptop.ps1 start`; consider updating Docker Desktop.
+
+---
+
 ### 2026-11-30: Phase 9 PC part (Claude) — on `feat/phase-9-prod-layout`
 
 **Done this session**

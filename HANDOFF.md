@@ -105,7 +105,7 @@ Secrets live only in git-ignored files: `apps/api/.env`, `infra/pilot/.env` (on 
 
 - Phase 3.5 runs PostgreSQL in Docker on the server (free); move to a managed DB before real money (Phase 9).
 - Audit rows are written after the action, outside its transaction (a failed audit write is swallowed).
-- No ABA circuit breaker yet (only a metric); `REFUND_MODE=auto` has no executor (refunds are manual) — ABA refund API unconfirmed.
+- ABA circuit breaker and nightly ABA reconciliation built 2026-11-30. `REFUND_MODE=auto` has no executor yet (refunds are manual) — needs ABA's refund RSA key.
 - Dispensing logic lives inside the `payments` context (plan wanted a separate `dispensing` context) — accepted deviation.
 - Graceful shutdown uses forced timeouts (see Step 3).
 - `docs/04-Cloud-and-Payment/backend-backlog-*.{md,csv}` were added by Gemini (optional planning docs, kept).
