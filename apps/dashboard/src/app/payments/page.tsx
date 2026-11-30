@@ -1,292 +1,169 @@
 'use client';
 
-import React, { useState } from 'react';
-import { DashboardShell } from '../../components/dashboard-shell';
+import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { Search, SearchX } from 'lucide-react';
+import { AppShell, useSession } from '../../components/app-shell';
+import { Badge, Button, Card, EmptyState, Field, FormModal, Input, Mono, Notice, PageHeader, Select, Skeleton, Textarea, errorText, useToast } from '../../components/ui';
 import { api, PaymentDetail } from '../../lib/api';
-import {
-  ArrowRight,
-  CheckCircle2,
-  Search,
-} from 'lucide-react';
+import { dateTime, money, PAYMENT_STATUS, toMinor } from '../../lib/format';
 
-export default function PaymentsPage() {
-  const [tranId, setTranId] = useState('');
+function Detail({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <dt className="text-xs text-slate-500">{label}</dt>
+      <dd className="mt-1 text-sm font-medium text-slate-900">{children}</dd>
+    </div>
+  );
+}
+
+function Payments() {
+  const { can } = useSession();
+  const toast = useToast();
+  const [query, setQuery] = useState('');
   const [payment, setPayment] = useState<PaymentDetail | null>(null);
+  const [notFound, setNotFound] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  // Unknown dispense resolution modal
-  const [showResolveModal, setShowResolveModal] = useState(false);
+  const [resolveOpen, setResolveOpen] = useState(false);
   const [resolution, setResolution] = useState<'dispensed' | 'refund'>('dispensed');
   const [reason, setReason] = useState('');
-  const [adminOverrideReason, setAdminOverrideReason] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [override, setOverride] = useState('');
+  const [busy, setBusy] = useState(false);
 
-  const handleSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!tranId.trim()) return;
+  const find = useCallback(async (tranId: string) => {
+    const id = tranId.trim();
+    if (!id) return;
     setLoading(true);
-    setError(null);
-    setPayment(null);
+    setNotFound(null);
     try {
-      const res = await api.getPayment(tranId.trim());
-      setPayment(res.data);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
+      setPayment(await api.getPayment(id));
+      window.history.replaceState(null, '', `/payments?tranId=${encodeURIComponent(id)}`);
+    } catch (e) {
+      setPayment(null);
+      setNotFound(/404|not found/i.test(errorText(e)) ? id : null);
+      if (!/404|not found/i.test(errorText(e))) toast.error(errorText(e));
     } finally {
       setLoading(false);
     }
-  };
+  }, [toast]);
 
-  const handleResolveSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  // /payments?tranId=... (links from refunds and alerts)
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('tranId');
+    if (id) {
+      setQuery(id);
+      void find(id);
+    }
+  }, [find]);
+
+  const resolve = async () => {
     if (!payment) return;
-    setIsSubmitting(true);
-    setError(null);
+    setBusy(true);
     try {
-      await api.resolveUnknownDispense(payment.tranId, {
-        resolution,
-        reason,
-        adminOverrideReason: adminOverrideReason.trim() || undefined,
-      });
-      setSuccessMsg(`Unknown dispense resolved as ${resolution}.`);
-      setShowResolveModal(false);
-      // Reload payment
-      const res = await api.getPayment(payment.tranId);
-      setPayment(res.data);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
+      await api.resolveUnknownDispense(payment.tranId, { resolution, reason, adminOverrideReason: override.trim() || undefined });
+      toast.success(resolution === 'dispensed' ? 'Marked as dispensed.' : 'Sent to the refund list.');
+      setResolveOpen(false);
+      await find(payment.tranId);
+    } catch (e) {
+      toast.error(errorText(e));
     } finally {
-      setIsSubmitting(false);
+      setBusy(false);
     }
   };
 
+  const status = payment ? PAYMENT_STATUS[payment.status] ?? { label: payment.status, tone: 'neutral' as const } : null;
+
   return (
-    <DashboardShell>
-      <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Payment Inspector & Timeline</h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Search payments by transaction ID, audit lifecycle transitions, and resolve DISPENSE_UNKNOWN states.
-          </p>
+    <>
+      <PageHeader title="Payments" description="Look up a payment by its transaction ID." />
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void find(query);
+        }}
+        className="mb-6 flex gap-2"
+      >
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Transaction ID, e.g. mx2ryxe8b67e4c8a95" className="pl-9 font-mono" autoFocus />
         </div>
+        <Button type="submit" variant="primary" loading={loading}>
+          Search
+        </Button>
+      </form>
 
-        {error && (
-          <div className="p-4 bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg flex items-center justify-between">
-            <span>{error}</span>
-            <button onClick={() => setError(null)} className="text-xs font-bold text-red-600 hover:underline">
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        {successMsg && (
-          <div className="p-4 bg-green-50 border border-green-200 text-green-700 text-sm rounded-lg flex items-center justify-between">
-            <span className="flex items-center">
-              <CheckCircle2 className="w-4 h-4 mr-2 text-green-600" />
-              {successMsg}
-            </span>
-            <button onClick={() => setSuccessMsg(null)} className="text-xs font-bold text-green-600 hover:underline">
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        {/* Search Bar */}
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-          <form onSubmit={handleSearch} className="flex gap-2">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-              <input
-                type="text"
-                required
-                value={tranId}
-                onChange={(e) => setTranId(e.target.value)}
-                placeholder="Search transaction ID (e.g. t-12345 or ABA transaction ID)..."
-                className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-              />
+      {loading && !payment ? (
+        <Skeleton className="h-48 rounded-xl" />
+      ) : payment && status ? (
+        <Card>
+          <div className="flex flex-col gap-3 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <p className="text-xs text-slate-500">Transaction</p>
+              <Mono className="text-base font-medium text-slate-900">{payment.tranId}</Mono>
             </div>
-            <button
-              type="submit"
-              disabled={loading}
-              className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg text-sm transition-colors shadow-xs disabled:opacity-50"
-            >
-              {loading ? 'Searching...' : 'Inspect Payment'}
-            </button>
-          </form>
-        </div>
-
-        {/* Payment Detail Card */}
-        {payment && (
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <div>
-                <span className="text-xs font-mono font-semibold text-slate-400">TRANSACTION</span>
-                <h2 className="text-xl font-bold font-mono text-slate-900">{payment.tranId}</h2>
-              </div>
-
-              <div className="flex items-center space-x-2">
-                <span
-                  className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
-                    payment.status === 'DISPENSED'
-                      ? 'bg-green-100 text-green-800'
-                      : payment.status === 'PAID'
-                      ? 'bg-blue-100 text-blue-800'
-                      : payment.status === 'REFUNDED'
-                      ? 'bg-purple-100 text-purple-800'
-                      : payment.status === 'DISPENSE_UNKNOWN'
-                      ? 'bg-amber-100 text-amber-800'
-                      : 'bg-slate-100 text-slate-700'
-                  }`}
-                >
-                  {payment.status}
-                </span>
-
-                {payment.status === 'DISPENSE_UNKNOWN' && (
-                  <button
-                    onClick={() => setShowResolveModal(true)}
-                    className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold rounded-lg shadow-xs"
-                  >
-                    Resolve Unknown Outcome
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="p-5 grid grid-cols-2 md:grid-cols-4 gap-4 border-b border-slate-100 text-xs">
-              <div>
-                <span className="text-slate-400 font-semibold block uppercase">Kiosk</span>
-                <span className="text-sm font-bold font-mono text-slate-800">{payment.machineId}</span>
-              </div>
-              <div>
-                <span className="text-slate-400 font-semibold block uppercase">Amount</span>
-                <span className="text-sm font-bold text-slate-900">
-                  {payment.currency === 'USD'
-                    ? `$${(payment.amountMinor / 100).toFixed(2)}`
-                    : `${payment.amountMinor.toLocaleString()} ៛`}
-                </span>
-              </div>
-              <div>
-                <span className="text-slate-400 font-semibold block uppercase">Volume</span>
-                <span className="text-sm font-bold text-slate-800">{payment.volumeMl} mL</span>
-              </div>
-              <div>
-                <span className="text-slate-400 font-semibold block uppercase">Paid Timestamp</span>
-                <span className="text-sm font-mono text-slate-800">
-                  {payment.paidAt ? new Date(payment.paidAt).toLocaleString() : 'Not paid'}
-                </span>
-              </div>
-            </div>
-
-            {/* Audit Event Timeline */}
-            <div className="p-5">
-              <h3 className="font-semibold text-slate-800 text-xs uppercase tracking-wider mb-4">
-                State Transition Audit Trail
-              </h3>
-
-              {!payment.events || payment.events.length === 0 ? (
-                <p className="text-xs text-slate-400">No transition events recorded.</p>
-              ) : (
-                <div className="relative pl-6 space-y-6 before:absolute before:left-2.5 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-200">
-                  {payment.events.map((evt, idx) => (
-                    <div key={evt.id || idx} className="relative">
-                      <div className="absolute -left-6 top-1 w-3 h-3 rounded-full bg-blue-600 border-2 border-white shadow-xs" />
-                      <div className="text-xs">
-                        <div className="flex items-center space-x-2">
-                          <span className="font-semibold text-slate-700">{evt.fromStatus}</span>
-                          <ArrowRight className="w-3 h-3 text-slate-400" />
-                          <span className="font-bold text-blue-600">{evt.toStatus}</span>
-                          <span className="text-slate-400 font-mono text-[11px]">
-                            {new Date(evt.at).toLocaleString()}
-                          </span>
-                        </div>
-                        {evt.reason && (
-                          <p className="text-slate-500 italic mt-0.5">"{evt.reason}"</p>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
+            <div className="flex items-center gap-2">
+              <Badge tone={status.tone} dot>{status.label}</Badge>
+              {payment.status === 'DISPENSE_UNKNOWN' && can('admin') && (
+                <Button size="sm" variant="primary" onClick={() => { setResolution('dispensed'); setReason(''); setOverride(''); setResolveOpen(true); }}>
+                  Resolve outcome
+                </Button>
               )}
             </div>
           </div>
-        )}
-
-        {/* Modal: Resolve Unknown Outcome */}
-        {showResolveModal && payment && (
-          <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-            <div className="bg-white rounded-xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden">
-              <div className="bg-amber-600 p-4 text-white flex justify-between items-center">
-                <h3 className="font-bold text-sm">Resolve Unknown Dispense</h3>
-                <button onClick={() => setShowResolveModal(false)} className="text-white/80 hover:text-white">
-                  ✕
-                </button>
-              </div>
-
-              <form onSubmit={handleResolveSubmit} className="p-5 space-y-4 text-xs">
-                <div className="bg-amber-50 p-3 rounded-lg border border-amber-200 text-amber-800">
-                  Transaction {payment.tranId} on kiosk {payment.machineId} timed out waiting for hardware outcome.
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-700 uppercase mb-1">Resolution Decision</label>
-                  <select
-                    value={resolution}
-                    onChange={(e) => setResolution(e.target.value as 'dispensed' | 'refund')}
-                    className="w-full p-2 border border-slate-300 rounded text-slate-800"
-                  >
-                    <option value="dispensed">Mark Dispensed (Customer received water)</option>
-                    <option value="refund">Mark Refund Review (Customer did not receive water)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-700 uppercase mb-1">Decision Reason (Required)</label>
-                  <textarea
-                    required
-                    rows={3}
-                    value={reason}
-                    onChange={(e) => setReason(e.target.value)}
-                    placeholder="e.g. Phone interview with customer confirmed water dispensed normally."
-                    className="w-full p-2 border border-slate-300 rounded text-slate-800"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-slate-700 uppercase mb-1">
-                    Emergency Override Reason (If Machine Offline / Outcomes Stuck)
-                  </label>
-                  <input
-                    type="text"
-                    value={adminOverrideReason}
-                    onChange={(e) => setAdminOverrideReason(e.target.value)}
-                    placeholder="e.g. Authorized override by Operations Lead"
-                    className="w-full p-2 border border-slate-300 rounded text-slate-800"
-                  />
-                </div>
-
-                <div className="flex justify-end space-x-2 pt-2 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => setShowResolveModal(false)}
-                    className="px-4 py-2 border border-slate-300 rounded text-slate-700 hover:bg-slate-50 font-medium"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isSubmitting}
-                    className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded font-medium shadow-sm disabled:opacity-50"
-                  >
-                    {isSubmitting ? 'Resolving...' : 'Confirm Resolution'}
-                  </button>
-                </div>
-              </form>
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-5 px-5 py-5 md:grid-cols-4">
+            <Detail label="Amount">{money(toMinor(payment.amount, payment.currency), payment.currency)}</Detail>
+            <Detail label="Volume">{payment.volumeMl} mL</Detail>
+            <Detail label="Machine"><Link href="/machines" className="hover:text-blue-600">{payment.machineId}</Link></Detail>
+            <Detail label="Paid">{payment.paidAt ? dateTime(payment.paidAt) : <span className="text-slate-400">Not paid</span>}</Detail>
+            <Detail label="QR valid until">{dateTime(payment.expiresAt)}</Detail>
+          </dl>
+          {['REFUND_REVIEW', 'REFUNDED', 'REFUND_REJECTED'].includes(payment.status) && (
+            <div className="border-t border-slate-100 px-5 py-3 text-sm">
+              <Link href="/refunds" className="font-medium text-blue-600 hover:text-blue-700">Open in refunds →</Link>
             </div>
-          </div>
-        )}
-      </div>
-    </DashboardShell>
+          )}
+        </Card>
+      ) : notFound ? (
+        <Card><EmptyState icon={SearchX} title="No payment found" description={`Nothing matches "${notFound}". Check the ID and try again.`} /></Card>
+      ) : (
+        <Card>
+          <EmptyState icon={Search} title="Search for a payment" description="Transaction IDs appear in Telegram messages, the refund list and the ABA merchant app." />
+        </Card>
+      )}
+
+      <FormModal
+        open={resolveOpen}
+        onClose={() => setResolveOpen(false)}
+        title="Resolve unknown outcome"
+        description="The machine did not report whether the water came out. Decide what happened."
+        submitLabel="Save decision"
+        submitting={busy}
+        onSubmit={resolve}
+      >
+        <Field label="What happened?">
+          <Select value={resolution} onChange={(e) => setResolution(e.target.value as 'dispensed' | 'refund')}>
+            <option value="dispensed">The customer got the water</option>
+            <option value="refund">The customer did not get the water (refund)</option>
+          </Select>
+        </Field>
+        <Field label="Reason" hint="Recorded in the audit log.">
+          <Textarea required maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Checked with the customer by phone." />
+        </Field>
+        <Field label="Override reason" hint="Only needed if the machine still has unsynced results.">
+          <Input maxLength={500} value={override} onChange={(e) => setOverride(e.target.value)} />
+        </Field>
+        <Notice tone="neutral">This cannot be undone.</Notice>
+      </FormModal>
+    </>
+  );
+}
+
+export default function Page() {
+  return (
+    <AppShell min="operator">
+      <Payments />
+    </AppShell>
   );
 }

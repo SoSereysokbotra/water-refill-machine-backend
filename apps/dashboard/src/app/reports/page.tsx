@@ -1,365 +1,164 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
-import { DashboardShell } from '../../components/dashboard-shell';
-import { api, SalesReportResponse, MachineItem } from '../../lib/api';
-import {
-  Download,
-  RefreshCw,
-} from 'lucide-react';
+import React, { useCallback, useState } from 'react';
+import { BarChart3, Download, RotateCw } from 'lucide-react';
+import { AppShell, usePolling, useSession } from '../../components/app-shell';
+import { Button, Card, CardHeader, EmptyState, Field, Input, Notice, PageHeader, Segmented, Select, Stat, Table, TableSkeleton, Td, Th, Tr, errorText, useToast } from '../../components/ui';
+import { api, MachineItem, SalesReportResponse, SalesSummaryItem } from '../../lib/api';
+import { litres, money, shortDate } from '../../lib/format';
 
-export default function ReportsPage() {
+function Summary({ s }: { s: SalesSummaryItem }) {
+  const cur = s.currency;
+  return (
+    <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <Stat label={`Gross sales${cur === 'KHR' ? ' (KHR)' : ''}`} value={money(s.grossAmountMinor, cur)} hint={`${s.totalPayments} payments`} />
+      <Stat label="Refunded" value={money(s.refundedAmountMinor, cur)} hint={`${s.refundedCount} refunds`} />
+      <Stat label="Net revenue" value={money(s.netAmountMinor, cur)} hint="Gross minus refunds" />
+      <Stat label="Water sold" value={litres(s.totalVolumeMl)} hint={`${s.dispensedCount} refills`} />
+    </div>
+  );
+}
+
+function Reports() {
+  const { can } = useSession();
+  const toast = useToast();
   const [report, setReport] = useState<SalesReportResponse | null>(null);
   const [machines, setMachines] = useState<MachineItem[]>([]);
-  const [from, setFrom] = useState<string>('');
-  const [to, setTo] = useState<string>('');
-  const [machineId, setMachineId] = useState<string>('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [machineId, setMachineId] = useState('');
   const [groupBy, setGroupBy] = useState<'day' | 'machine'>('day');
-  const [refreshingViews, setRefreshingViews] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [recalculating, setRecalculating] = useState(false);
 
-  const loadData = useCallback(async () => {
+  const params = { from: from || undefined, to: to || undefined, machineId: machineId || undefined, groupBy };
+  const load = useCallback(async () => {
     try {
+      const q = { from: from || undefined, to: to || undefined, machineId: machineId || undefined, groupBy, limit: 100 };
+      const [r, m] = await Promise.all([api.getSalesReport(q), api.listMachines().catch(() => ({ data: [] as MachineItem[] }))]);
+      setReport(r.data);
+      setMachines(m.data);
       setError(null);
-      const [reportRes, machinesRes] = await Promise.all([
-        api.getSalesReport({
-          from: from || undefined,
-          to: to || undefined,
-          machineId: machineId || undefined,
-          groupBy,
-        }),
-        api.listMachines().catch(() => ({ data: [] })),
-      ]);
-      setReport(reportRes.data);
-      setMachines(machinesRes.data);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
+    } catch (e) {
+      setError(errorText(e));
     }
   }, [from, to, machineId, groupBy]);
+  usePolling(load, [from, to, machineId, groupBy], 60_000);
 
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
-
-  const handleDownloadCsv = async () => {
+  const csv = async () => {
     try {
-      const csvText = await api.downloadSalesCsv({
-        from: from || undefined,
-        to: to || undefined,
-        machineId: machineId || undefined,
-        groupBy,
-      });
-
-      const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.setAttribute('href', url);
-      link.setAttribute('download', `sales-report-${groupBy}-${Date.now()}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
+      const text = await api.downloadSalesCsv(params);
+      const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8;' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `sales-${groupBy}-${from || 'start'}-${to || 'today'}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      toast.error(errorText(e));
     }
   };
 
-  const handleRefreshViews = async () => {
-    setRefreshingViews(true);
+  const recalc = async () => {
+    setRecalculating(true);
     try {
       await api.refreshViews();
-      await loadData();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
+      await load();
+      toast.success('Report recalculated.');
+    } catch (e) {
+      toast.error(errorText(e));
     } finally {
-      setRefreshingViews(false);
+      setRecalculating(false);
     }
   };
 
-  const usd = report?.summary.usd;
   const khr = report?.summary.khr;
+  const showKhr = !!khr && khr.totalPayments > 0;
+  const rows = report?.rows ?? [];
 
   return (
-    <DashboardShell onRefresh={loadData}>
-      <div className="space-y-6">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Sales & Net Revenue Reports</h1>
-            <p className="text-sm text-slate-500 mt-1">
-              Read-side CQRS reporting aggregating gross sales, refunds, and net revenue across USD & KHR.
-            </p>
-          </div>
+    <>
+      <PageHeader
+        title="Reports"
+        description="Sales, refunds and net revenue."
+        actions={
+          <>
+            {can('admin') && <Button variant="ghost" icon={RotateCw} loading={recalculating} onClick={recalc} title="Recalculate the report tables now">Recalculate</Button>}
+            <Button icon={Download} onClick={csv}>Download CSV</Button>
+          </>
+        }
+      />
 
-          <div className="flex items-center space-x-2">
-            <button
-              onClick={handleRefreshViews}
-              disabled={refreshingViews}
-              className="flex items-center space-x-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold border border-slate-300 transition-colors disabled:opacity-50"
-              title="Trigger REFRESH MATERIALIZED VIEW CONCURRENTLY"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${refreshingViews ? 'animate-spin' : ''}`} />
-              <span>Refresh Materialized Views</span>
-            </button>
-
-            <button
-              onClick={handleDownloadCsv}
-              className="flex items-center space-x-1.5 px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Download CSV</span>
-            </button>
-          </div>
+      <Card className="mb-6 p-4">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <Field label="From"><Input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} /></Field>
+          <Field label="To"><Input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} /></Field>
+          <Field label="Machine">
+            <Select value={machineId} onChange={(e) => setMachineId(e.target.value)}>
+              <option value="">All machines</option>
+              {machines.map((m) => <option key={m.id} value={m.id}>{m.name} ({m.id})</option>)}
+            </Select>
+          </Field>
+          <Field label="Group by">
+            <Segmented<'day' | 'machine'> value={groupBy} onChange={setGroupBy} options={[{ value: 'day', label: 'Day' }, { value: 'machine', label: 'Machine' }]} />
+          </Field>
         </div>
+      </Card>
 
-        {error && (
-          <div className="p-4 bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg flex items-center justify-between">
-            <span>{error}</span>
-            <button onClick={() => setError(null)} className="text-xs font-bold text-red-600 hover:underline">
-              Dismiss
-            </button>
-          </div>
-        )}
+      {error && <div className="mb-4"><Notice tone="red" title="Could not load the report">{error}</Notice></div>}
 
-        {/* Filters Bar */}
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-          <div>
-            <label className="block text-slate-500 font-semibold mb-1">From Date</label>
-            <input
-              type="date"
-              value={from}
-              onChange={(e) => setFrom(e.target.value)}
-              className="w-full p-2 border border-slate-300 rounded text-slate-800"
-            />
-          </div>
+      {report && (
+        <div className="space-y-4">
+          <Summary s={report.summary.usd} />
+          {showKhr && <Summary s={khr!} />}
+        </div>
+      )}
 
-          <div>
-            <label className="block text-slate-500 font-semibold mb-1">To Date</label>
-            <input
-              type="date"
-              value={to}
-              onChange={(e) => setTo(e.target.value)}
-              className="w-full p-2 border border-slate-300 rounded text-slate-800"
-            />
-          </div>
-
-          <div>
-            <label className="block text-slate-500 font-semibold mb-1">Filter by Machine</label>
-            <select
-              value={machineId}
-              onChange={(e) => setMachineId(e.target.value)}
-              className="w-full p-2 border border-slate-300 rounded text-slate-800"
-            >
-              <option value="">All Machines</option>
-              {machines.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.id} — {m.name}
-                </option>
+      <Card className="mt-6">
+        <CardHeader title={groupBy === 'day' ? 'By day' : 'By machine and day'} description={report && report.pagination.total > rows.length ? `First ${rows.length} of ${report.pagination.total} rows · download the CSV for all` : undefined} />
+        {!report ? (
+          <TableSkeleton />
+        ) : rows.length === 0 ? (
+          <EmptyState icon={BarChart3} title="No sales in this period" description="Change the dates or machine filter." />
+        ) : (
+          <Table>
+            <thead>
+              <tr>
+                <Th>Date</Th>
+                {groupBy === 'machine' && <Th>Machine</Th>}
+                <Th align="right">Payments</Th>
+                <Th align="right">Refills</Th>
+                <Th align="right">Water</Th>
+                <Th align="right">Gross</Th>
+                <Th align="right">Refunded</Th>
+                <Th align="right">Net</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <Tr key={`${r.date}-${r.machineId}-${r.currency}-${i}`}>
+                  <Td className="whitespace-nowrap">{shortDate(r.date)}</Td>
+                  {groupBy === 'machine' && <Td>{r.machineId}</Td>}
+                  <Td align="right" className="tabular-nums">{r.totalPayments}</Td>
+                  <Td align="right" className="tabular-nums">{r.dispensedCount}</Td>
+                  <Td align="right" className="tabular-nums text-slate-500">{litres(r.totalVolumeMl)}</Td>
+                  <Td align="right" className="tabular-nums">{money(r.grossAmountMinor, r.currency)}</Td>
+                  <Td align="right" className="tabular-nums text-slate-500">{r.refundedAmountMinor ? `−${money(r.refundedAmountMinor, r.currency)}` : '—'}</Td>
+                  <Td align="right" className="font-medium tabular-nums text-slate-900">{money(r.netAmountMinor, r.currency)}</Td>
+                </Tr>
               ))}
-            </select>
-          </div>
+            </tbody>
+          </Table>
+        )}
+      </Card>
+    </>
+  );
+}
 
-          <div>
-            <label className="block text-slate-500 font-semibold mb-1">Group By</label>
-            <div className="flex rounded border border-slate-300 overflow-hidden">
-              <button
-                onClick={() => setGroupBy('day')}
-                className={`flex-1 py-2 font-semibold ${
-                  groupBy === 'day' ? 'bg-blue-600 text-white' : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                Day
-              </button>
-              <button
-                onClick={() => setGroupBy('machine')}
-                className={`flex-1 py-2 font-semibold ${
-                  groupBy === 'machine' ? 'bg-blue-600 text-white' : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                Machine
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Currency Summary Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* USD Summary Card */}
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center space-x-2">
-                <div className="w-8 h-8 rounded-lg bg-green-50 text-green-700 flex items-center justify-center font-bold text-sm">
-                  $
-                </div>
-                <div>
-                  <h2 className="font-bold text-slate-800 text-base">USD Revenue Summary</h2>
-                  <p className="text-xs text-slate-400">Total Net = Gross Sales − Deducted Refunds</p>
-                </div>
-              </div>
-              <span className="text-xs font-semibold px-2.5 py-1 bg-green-100 text-green-800 rounded-full">
-                USD
-              </span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-3 mt-4 text-center">
-              <div className="bg-slate-50 p-3 rounded-lg border border-slate-100">
-                <span className="text-xs text-slate-500 block">Gross Revenue</span>
-                <span className="text-lg font-bold text-slate-800">
-                  ${usd ? (usd.grossAmountMinor / 100).toFixed(2) : '0.00'}
-                </span>
-              </div>
-              <div className="bg-red-50 p-3 rounded-lg border border-red-100">
-                <span className="text-xs text-red-600 block">Refunds</span>
-                <span className="text-lg font-bold text-red-700">
-                  -${usd ? (usd.refundedAmountMinor / 100).toFixed(2) : '0.00'}
-                </span>
-              </div>
-              <div className="bg-green-50 p-3 rounded-lg border border-green-100">
-                <span className="text-xs text-green-700 block font-semibold">Net Revenue</span>
-                <span className="text-lg font-bold text-green-800">
-                  ${usd ? (usd.netAmountMinor / 100).toFixed(2) : '0.00'}
-                </span>
-              </div>
-            </div>
-
-            <div className="mt-4 pt-3 border-t border-slate-100 text-xs text-slate-500 flex justify-between">
-              <span>Payments: {usd?.totalPayments ?? 0}</span>
-              <span>Dispensed: {usd?.dispensedCount ?? 0}</span>
-              <span>Refunded: {usd?.refundedCount ?? 0}</span>
-              <span>Volume: {usd ? (usd.totalVolumeMl / 1000).toFixed(1) : 0} L</span>
-            </div>
-          </div>
-
-          {/* KHR Summary Card */}
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center space-x-2">
-                <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center font-bold text-sm">
-                  ៛
-                </div>
-                <div>
-                  <h2 className="font-bold text-slate-800 text-base">KHR Revenue Summary</h2>
-                  <p className="text-xs text-slate-400">Total Net = Gross Sales − Deducted Refunds</p>
-                </div>
-              </div>
-              <span className="text-xs font-semibold px-2.5 py-1 bg-indigo-100 text-indigo-800 rounded-full">
-                KHR
-              </span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-3 mt-4 text-center">
-              <div className="bg-slate-50 p-3 rounded-lg border border-slate-100">
-                <span className="text-xs text-slate-500 block">Gross Revenue</span>
-                <span className="text-lg font-bold text-slate-800">
-                  {khr ? khr.grossAmountMinor.toLocaleString() : 0} ៛
-                </span>
-              </div>
-              <div className="bg-red-50 p-3 rounded-lg border border-red-100">
-                <span className="text-xs text-red-600 block">Refunds</span>
-                <span className="text-lg font-bold text-red-700">
-                  -{khr ? khr.refundedAmountMinor.toLocaleString() : 0} ៛
-                </span>
-              </div>
-              <div className="bg-indigo-50 p-3 rounded-lg border border-indigo-100">
-                <span className="text-xs text-indigo-700 block font-semibold">Net Revenue</span>
-                <span className="text-lg font-bold text-indigo-800">
-                  {khr ? khr.netAmountMinor.toLocaleString() : 0} ៛
-                </span>
-              </div>
-            </div>
-
-            <div className="mt-4 pt-3 border-t border-slate-100 text-xs text-slate-500 flex justify-between">
-              <span>Payments: {khr?.totalPayments ?? 0}</span>
-              <span>Dispensed: {khr?.dispensedCount ?? 0}</span>
-              <span>Refunded: {khr?.refundedCount ?? 0}</span>
-              <span>Volume: {khr ? (khr.totalVolumeMl / 1000).toFixed(1) : 0} L</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Breakdown Data Table */}
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-            <h3 className="font-semibold text-slate-800 text-sm">
-              Sales Breakdown ({groupBy === 'day' ? 'By Date' : 'By Kiosk & Date'})
-            </h3>
-            <span className="text-xs text-slate-400">
-              Showing {report?.rows.length ?? 0} rows (capped at {report?.pagination.limit ?? 50})
-            </span>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase tracking-wider">
-                  <th className="py-3 px-4">Date</th>
-                  {groupBy === 'machine' && <th className="py-3 px-4">Machine ID</th>}
-                  <th className="py-3 px-4">Currency</th>
-                  <th className="py-3 px-4">Payments</th>
-                  <th className="py-3 px-4">Dispensed</th>
-                  <th className="py-3 px-4">Refunded</th>
-                  <th className="py-3 px-4">Gross Sales</th>
-                  <th className="py-3 px-4">Refunds</th>
-                  <th className="py-3 px-4 font-bold text-slate-900">Net Revenue</th>
-                  <th className="py-3 px-4 text-right">Volume</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-slate-700">
-                {!report?.rows || report.rows.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={groupBy === 'machine' ? 10 : 9}
-                      className="py-12 text-center text-slate-400"
-                    >
-                      No sales records found for selected filter criteria.
-                    </td>
-                  </tr>
-                ) : (
-                  report.rows.map((r, i) => {
-                    const isUsd = r.currency === 'USD';
-                    const gross = isUsd
-                      ? `$${(r.grossAmountMinor / 100).toFixed(2)}`
-                      : `${r.grossAmountMinor.toLocaleString()} ៛`;
-                    const refunded = isUsd
-                      ? `$${(r.refundedAmountMinor / 100).toFixed(2)}`
-                      : `${r.refundedAmountMinor.toLocaleString()} ៛`;
-                    const net = isUsd
-                      ? `$${(r.netAmountMinor / 100).toFixed(2)}`
-                      : `${r.netAmountMinor.toLocaleString()} ៛`;
-
-                    return (
-                      <tr key={`${r.date}-${r.machineId}-${r.currency}-${i}`} className="hover:bg-slate-50/80">
-                        <td className="py-3 px-4 font-mono font-medium">{r.date}</td>
-                        {groupBy === 'machine' && (
-                          <td className="py-3 px-4 font-mono font-bold text-slate-800">
-                            {r.machineId}
-                          </td>
-                        )}
-                        <td className="py-3 px-4">
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                              isUsd ? 'bg-green-100 text-green-800' : 'bg-indigo-100 text-indigo-800'
-                            }`}
-                          >
-                            {r.currency}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4">{r.totalPayments}</td>
-                        <td className="py-3 px-4 text-green-700 font-medium">{r.dispensedCount}</td>
-                        <td className="py-3 px-4 text-red-600 font-medium">{r.refundedCount}</td>
-                        <td className="py-3 px-4 font-medium">{gross}</td>
-                        <td className="py-3 px-4 text-red-600">-{refunded}</td>
-                        <td className="py-3 px-4 font-bold text-slate-900 bg-slate-50/50">{net}</td>
-                        <td className="py-3 px-4 text-right text-slate-500 font-mono">
-                          {(r.totalVolumeMl / 1000).toFixed(1)} L
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </DashboardShell>
+export default function Page() {
+  return (
+    <AppShell>
+      <Reports />
+    </AppShell>
   );
 }

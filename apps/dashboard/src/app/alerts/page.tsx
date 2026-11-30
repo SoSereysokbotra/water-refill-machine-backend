@@ -1,196 +1,126 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
-import { DashboardShell } from '../../components/dashboard-shell';
-import { api, AlertItem } from '../../lib/api';
-import { CheckCircle2, Filter } from 'lucide-react';
+import React, { useCallback, useState } from 'react';
+import { BellOff } from 'lucide-react';
+import { AppShell, RefreshButton, usePolling } from '../../components/app-shell';
+import { Badge, Button, Card, EmptyState, Notice, PageHeader, Segmented, TableSkeleton, errorText, useToast } from '../../components/ui';
+import { AlertItem, api } from '../../lib/api';
+import { alertLabel, dateTime, SEVERITY_TONE, timeAgo } from '../../lib/format';
 
-export default function AlertsPage() {
-  const [alerts, setAlerts] = useState<AlertItem[]>([]);
-  const [filter, setFilter] = useState<'active' | 'acknowledged' | 'resolved' | 'all'>('active');
+type Filter = 'active' | 'acknowledged' | 'resolved' | 'all';
+const SEVERITY_LABEL: Record<string, string> = { critical: 'Critical', warning: 'Warning', info: 'Info' };
+const ORDER: Record<string, number> = { critical: 0, warning: 1, info: 2 };
+
+function Alerts() {
+  const toast = useToast();
+  const [alerts, setAlerts] = useState<AlertItem[] | null>(null);
+  const [filter, setFilter] = useState<Filter>('active');
   const [error, setError] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
 
-  const loadData = useCallback(async () => {
+  const load = useCallback(async () => {
     try {
+      setAlerts((await api.listAlerts()).data);
       setError(null);
-      const res = await api.listAlerts(filter === 'all' ? undefined : filter);
-      setAlerts(res.data);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
+    } catch (e) {
+      setError(errorText(e));
     }
-  }, [filter]);
+  }, []);
+  const poll = usePolling(load);
 
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
-
-  const handleAck = async (id: string) => {
+  const act = async (a: AlertItem, action: 'ack' | 'resolve') => {
+    setBusy(a.id + action);
     try {
-      await api.ackAlert(id);
-      setSuccessMsg(`Alert ${id} acknowledged.`);
-      await loadData();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (action === 'ack') await api.ackAlert(a.id);
+      else await api.resolveAlert(a.id);
+      toast.success(action === 'ack' ? 'Alert acknowledged.' : 'Alert resolved.');
+      await load();
+    } catch (e) {
+      toast.error(errorText(e));
+    } finally {
+      setBusy(null);
     }
   };
 
-  const handleResolve = async (id: string) => {
-    try {
-      await api.resolveAlert(id);
-      setSuccessMsg(`Alert ${id} marked as resolved.`);
-      await loadData();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  };
+  const count = (f: Filter) => (alerts ?? []).filter((a) => f === 'all' || a.status === f).length;
+  const shown = (alerts ?? [])
+    .filter((a) => filter === 'all' || a.status === filter)
+    .sort((x, y) => (ORDER[x.severity] ?? 9) - (ORDER[y.severity] ?? 9) || +new Date(y.lastSeenAt ?? y.createdAt) - +new Date(x.lastSeenAt ?? x.createdAt));
 
   return (
-    <DashboardShell onRefresh={loadData}>
-      <div className="space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Kiosk Incidents & Alerts</h1>
-            <p className="text-sm text-slate-500 mt-1">
-              Active hardware faults, sensor mismatches, and offline warnings.
-            </p>
-          </div>
+    <>
+      <PageHeader
+        title="Alerts"
+        description="Machine and payment problems. Acknowledge to show you are on it; resolve when it is fixed."
+        actions={<RefreshButton {...poll} onRefresh={poll.refresh} />}
+      />
 
-          <div className="flex items-center space-x-1.5 bg-white p-1 rounded-lg border border-slate-200 text-xs shadow-sm">
-            <Filter className="w-3.5 h-3.5 text-slate-400 ml-2" />
-            {(['active', 'acknowledged', 'resolved', 'all'] as const).map((s) => (
-              <button
-                key={s}
-                onClick={() => setFilter(s)}
-                className={`px-3 py-1.5 rounded-md font-semibold capitalize transition-all ${
-                  filter === s
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                }`}
-              >
-                {s}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {error && (
-          <div className="p-4 bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg flex items-center justify-between">
-            <span>{error}</span>
-            <button onClick={() => setError(null)} className="text-xs font-bold text-red-600 hover:underline">
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        {successMsg && (
-          <div className="p-4 bg-green-50 border border-green-200 text-green-700 text-sm rounded-lg flex items-center justify-between">
-            <span className="flex items-center">
-              <CheckCircle2 className="w-4 h-4 mr-2 text-green-600" />
-              {successMsg}
-            </span>
-            <button onClick={() => setSuccessMsg(null)} className="text-xs font-bold text-green-600 hover:underline">
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        {/* Alerts Table */}
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase tracking-wider">
-                  <th className="py-3 px-4">Severity & Type</th>
-                  <th className="py-3 px-4">Kiosk ID</th>
-                  <th className="py-3 px-4">Fault Details</th>
-                  <th className="py-3 px-4">Status & Time</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-slate-700">
-                {alerts.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="py-12 text-center text-slate-400">
-                      No alerts found for filter "{filter}".
-                    </td>
-                  </tr>
-                ) : (
-                  alerts.map((a) => (
-                    <tr key={a.id} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-3.5 px-4">
-                        <div className="flex items-center space-x-2">
-                          <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                              a.severity === 'critical'
-                                ? 'bg-red-100 text-red-800 border border-red-200'
-                                : a.severity === 'warning'
-                                ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                                : 'bg-blue-100 text-blue-800 border border-blue-200'
-                            }`}
-                          >
-                            {a.severity}
-                          </span>
-                          <span className="font-bold text-slate-900">{a.type}</span>
-                        </div>
-                      </td>
-
-                      <td className="py-3.5 px-4 font-mono font-semibold text-slate-800">
-                        {a.machineId}
-                      </td>
-
-                      <td className="py-3.5 px-4 font-mono text-[11px] text-slate-600">
-                        {JSON.stringify(a.data || {})}
-                      </td>
-
-                      <td className="py-3.5 px-4">
-                        <div>
-                          <span
-                            className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                              a.status === 'active'
-                                ? 'bg-red-100 text-red-800'
-                                : a.status === 'acknowledged'
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-green-100 text-green-800'
-                            }`}
-                          >
-                            {a.status}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-400 mt-1">
-                          {new Date(a.createdAt).toLocaleString()}
-                        </div>
-                      </td>
-
-                      <td className="py-3.5 px-4 text-right space-x-1.5 whitespace-nowrap">
-                        {a.status === 'active' && (
-                          <button
-                            onClick={() => handleAck(a.id)}
-                            className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded font-medium text-xs border border-amber-200 transition-colors"
-                          >
-                            Acknowledge
-                          </button>
-                        )}
-                        {a.status !== 'resolved' && (
-                          <button
-                            onClick={() => handleResolve(a.id)}
-                            className="px-2.5 py-1 bg-green-600 hover:bg-green-700 text-white rounded font-medium text-xs shadow-xs transition-colors"
-                          >
-                            Resolve
-                          </button>
-                        )}
-                        {a.status === 'resolved' && (
-                          <span className="text-slate-400 text-xs italic">Resolved</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
+      <div className="mb-4">
+        <Segmented<Filter>
+          value={filter}
+          onChange={setFilter}
+          options={[
+            { value: 'active', label: 'Active', count: count('active') },
+            { value: 'acknowledged', label: 'Acknowledged', count: count('acknowledged') },
+            { value: 'resolved', label: 'Resolved' },
+            { value: 'all', label: 'All' },
+          ]}
+        />
       </div>
-    </DashboardShell>
+
+      {error && <div className="mb-4"><Notice tone="red" title="Could not load alerts">{error}</Notice></div>}
+
+      <Card>
+        {!alerts ? (
+          <TableSkeleton />
+        ) : shown.length === 0 ? (
+          <EmptyState icon={BellOff} title={filter === 'active' ? 'No active alerts' : 'Nothing here'} description={filter === 'active' ? 'All machines and payments look fine.' : undefined} />
+        ) : (
+          <ul className="divide-y divide-slate-100">
+            {shown.map((a) => (
+              <li key={a.id} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center">
+                <div className="w-24 shrink-0">
+                  <Badge tone={a.status === 'resolved' ? 'neutral' : SEVERITY_TONE[a.severity] ?? 'neutral'} dot>
+                    {SEVERITY_LABEL[a.severity] ?? a.severity}
+                  </Badge>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-slate-900">
+                    {alertLabel(a.type)}
+                    {a.machineId && <span className="font-normal text-slate-500"> · {a.machineId}</span>}
+                  </p>
+                  <p className="mt-0.5 text-sm text-slate-600">{a.message}</p>
+                  <p className="mt-1 text-xs text-slate-400" title={dateTime(a.createdAt)}>
+                    {a.status === 'resolved'
+                      ? `Resolved ${timeAgo(a.resolvedAt)}`
+                      : `Last ${timeAgo(a.lastSeenAt ?? a.createdAt)}${a.count > 1 ? ` · happened ${a.count} times` : ''}${a.status === 'acknowledged' ? ' · acknowledged' : ''}`}
+                  </p>
+                </div>
+                {a.status !== 'resolved' && (
+                  <div className="flex shrink-0 gap-2">
+                    {a.status === 'active' && (
+                      <Button size="sm" variant="ghost" loading={busy === a.id + 'ack'} onClick={() => act(a, 'ack')}>
+                        Acknowledge
+                      </Button>
+                    )}
+                    <Button size="sm" loading={busy === a.id + 'resolve'} onClick={() => act(a, 'resolve')}>
+                      Resolve
+                    </Button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+    </>
+  );
+}
+
+export default function Page() {
+  return (
+    <AppShell min="operator">
+      <Alerts />
+    </AppShell>
   );
 }
