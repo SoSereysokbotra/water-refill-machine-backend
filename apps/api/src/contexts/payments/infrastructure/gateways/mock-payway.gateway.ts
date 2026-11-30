@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import {
   CheckTransactionResult,
   CloseTransactionResult,
+  TransactionDetail,
   CreateQrInput,
   CreateQrResult,
   DuplicateTranIdError,
@@ -21,6 +22,7 @@ export class MockPayWayGateway implements PaymentGateway {
   >();
 
   private duplicateTranIds = new Set<string>();
+  private readonly qrs = new Map<string, { amount: number; currency: string }>();
 
   setTransactionStatus(tranId: string, status: GatewayStatus, apv = 'MOCK_APV_123'): void {
     this.transactions.set(tranId, { status, apv });
@@ -40,6 +42,7 @@ export class MockPayWayGateway implements PaymentGateway {
       throw new DuplicateTranIdError(`Mock duplicate tranId: ${input.tranId}`);
     }
 
+    this.qrs.set(input.tranId, { amount: input.amount, currency: input.currency });
     const qrString = `00020101021229300016abaa0000000000015204599953038405404${input.amount}5802KH5912WRM Vending6010Phnom Penh6304${input.tranId}`;
     return {
       qrString,
@@ -65,6 +68,22 @@ export class MockPayWayGateway implements PaymentGateway {
       paymentStatusCode: existing.status === 'approved' ? 0 : existing.status === 'pending' ? 2 : 3,
       paymentStatus: existing.status.toUpperCase(),
       raw: { mock: true, status: existing.status },
+    };
+  }
+
+  async getTransactionDetail(tranId: string): Promise<TransactionDetail> {
+    const qr = this.qrs.get(tranId);
+    const tx = this.transactions.get(tranId);
+    if (!qr || !tx) return { found: false };
+    const code = tx.status === 'approved' ? 0 : tx.status === 'refunded' ? 4 : tx.status === 'pending' ? 2 : 3;
+    return {
+      found: true,
+      paymentStatusCode: code,
+      paymentStatus: tx.status.toUpperCase(),
+      paymentAmount: qr.amount,
+      refundAmount: tx.status === 'refunded' ? qr.amount : 0,
+      currency: qr.currency,
+      apv: tx.apv,
     };
   }
 

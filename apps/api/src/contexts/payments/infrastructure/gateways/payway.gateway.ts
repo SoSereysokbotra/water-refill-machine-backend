@@ -13,6 +13,7 @@ import {
   GatewayRejectedError,
   GatewayUnavailableError,
   PaymentGateway,
+  TransactionDetail,
 } from '../../domain/ports/payment-gateway.port';
 import { CircuitBreaker, CircuitState } from './circuit-breaker';
 
@@ -290,6 +291,42 @@ export class PayWayGatewayAdapter implements PaymentGateway {
         throw new GatewayUnavailableError(`PayWay unavailable for close-transaction (code ${code}): ${message}`);
       }
       throw new GatewayRejectedError(`PayWay rejected close-transaction (code ${code}): ${message}`, json);
+    });
+  }
+
+  /**
+   * ABA transaction-detail (confirmed by ABA 2026-11-30): any past transaction, max 10 requests/minute.
+   * Codes: 00 ok, 6 not found, 5 wrong hash, 8 invalid merchant, 11 internal error, 429 rate limit.
+   */
+  async getTransactionDetail(tranId: string): Promise<TransactionDetail> {
+    return this.guarded('transaction-detail', async () => {
+      const time = reqTime();
+      const hash = sign(`${time}${this.merchantId}${tranId}`, this.apiKey);
+      const json = await this.postJson<any>(
+        '/api/payment-gateway/v1/payments/transaction-detail',
+        { req_time: time, merchant_id: this.merchantId, tran_id: tranId, hash },
+        'transaction-detail',
+      );
+      const code = String(json?.status?.code ?? '');
+      const message = String(json?.status?.message ?? '');
+      if (code === '6') return { found: false };
+      if (code === '11' || code === '429') {
+        throw new GatewayUnavailableError(`PayWay unavailable for transaction-detail (code ${code}): ${message}`);
+      }
+      if (code !== '00' && code !== '0') {
+        throw new GatewayRejectedError(`PayWay rejected transaction-detail (code ${code}): ${message}`, json);
+      }
+      const d = json?.data ?? {};
+      const num = (v: unknown) => (v === undefined || v === null || v === '' ? undefined : Number(v));
+      return {
+        found: true,
+        paymentStatusCode: num(d.payment_status_code),
+        paymentStatus: d.payment_status,
+        paymentAmount: num(d.payment_amount) ?? num(d.original_amount),
+        refundAmount: num(d.refund_amount) ?? 0,
+        currency: d.payment_currency ?? d.original_currency,
+        apv: d.apv,
+      };
     });
   }
 

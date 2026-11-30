@@ -46,6 +46,16 @@ export interface LatePaymentDetectedData {
   foundBy: 'callback' | 'sweep' | 'reconcile';
 }
 
+/** Nightly ABA reconciliation found a difference (issue codes: domain/aba-reconciliation.ts) */
+export interface AbaReconciliationMismatchData {
+  tranId: string;
+  machineId: string;
+  dbStatus: string;
+  abaStatus: string;
+  issues: string[];
+  critical: boolean;
+}
+
 export interface RefundReviewOpenedData {
   tranId: string;
   reason: string;
@@ -211,4 +221,11 @@ export interface PayRequestRejectedData {
 
 export function payRequestRejectedEvent(data: PayRequestRejectedData, occurredAt: Date): DomainEvent<PayRequestRejectedData> {
   return createDomainEvent('payments.PayRequestRejected', data, { occurredAt });
+}
+
+export function abaReconciliationMismatchEvent(
+  data: AbaReconciliationMismatchData,
+  occurredAt: Date,
+): DomainEvent<AbaReconciliationMismatchData> {
+  return createDomainEvent('payments.AbaReconciliationMismatch', data, { occurredAt });
 }

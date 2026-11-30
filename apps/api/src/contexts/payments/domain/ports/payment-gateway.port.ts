@@ -25,6 +25,20 @@ export interface CheckTransactionResult {
   raw?: unknown;
 }
 
+/**
+ * ABA transaction-detail (any age, 10 requests/min): used by the nightly ABA reconciliation.
+ * paymentStatusCode: 0 APPROVED/PRE-AUTH, 2 PENDING, 3 DECLINED, 4 REFUNDED, 7 CANCELLED. Amounts in major units.
+ */
+export interface TransactionDetail {
+  found: boolean;
+  paymentStatusCode?: number;
+  paymentStatus?: string;
+  paymentAmount?: number;
+  refundAmount?: number;
+  currency?: string;
+  apv?: string;
+}
+
 /** closed = ABA will no longer accept payment for it; not_found = ABA has no such transaction */
 export type CloseTransactionResult = 'closed' | 'not_found';
 
@@ -32,6 +46,7 @@ export interface PaymentGateway {
   createQr(input: CreateQrInput): Promise<CreateQrResult>;
   checkTransaction(tranId: string): Promise<CheckTransactionResult>;
   closeTransaction(tranId: string): Promise<CloseTransactionResult>;
+  getTransactionDetail(tranId: string): Promise<TransactionDetail>;
   refund?(tranId: string, amount: number, currency: Currency): Promise<void>;
 }
 

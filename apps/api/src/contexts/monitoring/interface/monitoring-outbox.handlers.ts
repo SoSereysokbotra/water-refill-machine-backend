@@ -11,6 +11,7 @@ import {
   ruleDispenseOutcomeUnknown,
   ruleFaultReported,
   ruleLatePaymentDetected,
+  ruleAbaReconciliationMismatch,
   ruleMachineCameOnline,
   ruleMachineWentOffline,
   ruleOutcomeRejected,
@@ -55,6 +56,7 @@ export class MonitoringOutboxHandlers implements OnModuleInit {
     this.registry.register('payments.Refunded', 'MonitoringRefundedHandler', this.handleRefundDecided.bind(this));
     this.registry.register('payments.RefundRejected', 'MonitoringRefundRejectedHandler', this.handleRefundDecided.bind(this));
     this.registry.register('payments.LatePaymentDetected', 'MonitoringLatePaymentHandler', this.handleLatePaymentDetected.bind(this));
+    this.registry.register('payments.AbaReconciliationMismatch', 'MonitoringAbaMismatchHandler', this.handleAbaMismatch.bind(this));
     this.registry.register('payments.PayRequestRejected', 'MonitoringPayRequestRejectedHandler', this.handlePayRequestRejected.bind(this));
     this.registry.register('payments.PaymentPaid', 'MonitoringTelegramPaymentPaidHandler', this.handlePaymentPaid.bind(this));
 
@@ -140,6 +142,15 @@ export class MonitoringOutboxHandlers implements OnModuleInit {
     const res = ruleRefundCaseDecided(event.data);
     if (res && res.action === 'resolve') {
       await this.uow.run((tx) => this.alertService.resolveAlert(tx, { dedupeKey: res.dedupeKey, resolvedBy: res.resolvedBy }));
+    }
+  }
+
+  async handleAbaMismatch(
+    event: DomainEvent<{ tranId: string; machineId: string; dbStatus: string; abaStatus: string; issues: string[]; critical: boolean }>,
+  ): Promise<void> {
+    const res = ruleAbaReconciliationMismatch(event.data);
+    if (res && res.action === 'raise') {
+      await this.uow.run((tx) => this.alertService.raiseAlert(tx, res.alert));
     }
   }
 

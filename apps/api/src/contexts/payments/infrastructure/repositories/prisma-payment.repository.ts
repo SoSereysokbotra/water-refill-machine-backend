@@ -3,7 +3,8 @@ import { Prisma } from '@prisma/client';
 import { ConflictError, NotFoundError, Clock } from '../../../../shared-kernel';
 import { PrismaService } from '../../../../platform/database/prisma.service';
 import { Payment } from '../../domain/payment.aggregate';
-import { PaymentRepository } from '../../domain/ports/payment.repository';
+import { AbaReconciliationRecord, PaymentRepository } from '../../domain/ports/payment.repository';
+import { AbaCheckCandidate } from '../../domain/aba-reconciliation';
 import { PaymentStatus, Currency } from '../../domain/payment.types';
 import { Dispense } from '../../domain/dispense.entity';
 import { RefundCase, RefundReason, RefundStatus } from '../../domain/refund-case.entity';
@@ -300,6 +301,36 @@ export class PrismaPaymentRepository implements PaymentRepository, PaymentsRefun
     });
 
     return rows.map((r) => this.toDomain(r));
+  }
+
+  async findDueForAbaDailyCheck(from: Date, to: Date, limit: number, tx?: unknown): Promise<AbaCheckCandidate[]> {
+    const client = this.getClient(tx);
+    const rows = await client.payment.findMany({
+      where: {
+        createdAt: { gte: from, lt: to },
+        status: { not: 'PENDING' },
+        abaReconciliation: { is: null },
+      },
+      orderBy: { createdAt: 'asc' },
+      take: limit,
+      select: { tranId: true, machineId: true, status: true, amountMinor: true, currency: true, refundedAmountMinor: true },
+    });
+    return rows.map((r) => ({ ...r, status: r.status as PaymentStatus, currency: r.currency as Currency }));
+  }
+
+  async saveAbaReconciliation(record: AbaReconciliationRecord, tx?: unknown): Promise<void> {
+    const client = this.getClient(tx);
+    const data = {
+      checkedAt: record.checkedAt,
+      result: record.result,
+      issues: record.issues,
+      dbStatus: record.dbStatus,
+      abaStatus: record.abaStatus ?? null,
+      abaAmountMinor: record.abaAmountMinor ?? null,
+      abaRefundMinor: record.abaRefundMinor ?? null,
+      error: record.error ?? null,
+    };
+    await client.abaReconciliation.upsert({ where: { tranId: record.tranId }, create: { tranId: record.tranId, ...data }, update: data });
   }
 
   async findDueForDispenseUnknown(cutoff: Date, limit: number, tx?: unknown): Promise<Payment[]> {

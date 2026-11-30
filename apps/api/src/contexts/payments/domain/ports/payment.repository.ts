@@ -1,6 +1,20 @@
 import { Payment } from '../payment.aggregate';
 import { Dispense } from '../dispense.entity';
 import { RefundCase, RefundStatus } from '../refund-case.entity';
+import { AbaCheckCandidate } from '../aba-reconciliation';
+import { PaymentStatus } from '../payment.types';
+
+export interface AbaReconciliationRecord {
+  tranId: string;
+  checkedAt: Date;
+  result: 'ok' | 'mismatch' | 'error';
+  issues: string[];
+  dbStatus: PaymentStatus;
+  abaStatus?: string;
+  abaAmountMinor?: number;
+  abaRefundMinor?: number;
+  error?: string;
+}
 
 export interface PaymentRepository {
   get(tranId: string, tx?: unknown): Promise<Payment>;
@@ -14,6 +28,10 @@ export interface PaymentRepository {
   findDueForReconciliation(now: Date, limit: number, tx?: unknown): Promise<Payment[]>;
   findDueForDispenseUnknown(cutoff: Date, limit: number, tx?: unknown): Promise<Payment[]>;
   findDueForUnknownEscalation(cutoff: Date, limit: number, tx?: unknown): Promise<Payment[]>;
+
+  // Nightly ABA reconciliation: finished payments created in [from, to) without a reconciliation row
+  findDueForAbaDailyCheck(from: Date, to: Date, limit: number, tx?: unknown): Promise<AbaCheckCandidate[]>;
+  saveAbaReconciliation(record: AbaReconciliationRecord, tx?: unknown): Promise<void>;
 
   // Dispenses & Outcomes
   recordDispense(dispense: Dispense, tx?: unknown): Promise<void>;
