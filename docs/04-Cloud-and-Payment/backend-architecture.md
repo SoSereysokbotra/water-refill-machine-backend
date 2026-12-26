@@ -37,6 +37,8 @@
 
 ## 3. System overview
 
+FC41D machines use Wi-Fi and HTTPS to reach the NestJS REST API through Caddy. They read payment status from the backend, send dispense results, and report presence with heartbeats. Existing ESP32 machines use the MQTT path shown below. Both transports share the payment handlers and PostgreSQL state. [FC41D device HTTPS integration](fc41d-device-https.md)
+
 ```text
                                ┌──────────────── API instances (stateless, N copies) ────────────────┐
  ESP32 ⇄ EMQX ⇄ (shared sub) ─▶│  Interface: MQTT consumers · REST controllers · auth                │

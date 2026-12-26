@@ -81,6 +81,8 @@ export class MqttService implements OnModuleInit, OnModuleDestroy {
     message: string | Buffer | object,
     options?: MqttPublishOptions,
   ): Promise<void> {
+    if (this.usesDeviceHttp(topic)) return;
+
     const payload =
       typeof message === 'object' && !Buffer.isBuffer(message)
         ? JSON.stringify(message)
@@ -160,6 +162,8 @@ export class MqttService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async dispatch(topic: string, payload: Buffer): Promise<void> {
+    if (this.usesDeviceHttp(topic)) return;
+
     for (const [pattern, handlerList] of this.handlers.entries()) {
       if (this.topicMatches(pattern, topic)) {
         for (const handler of handlerList) {
@@ -171,6 +175,11 @@ export class MqttService implements OnModuleInit, OnModuleDestroy {
         }
       }
     }
+  }
+
+  private usesDeviceHttp(topic: string): boolean {
+    const machineId = /^wrm\/(WRM-\d{3,6})\//.exec(topic)?.[1];
+    return machineId !== undefined && Object.hasOwn(this.config.get('DEVICE_API_KEYS'), machineId);
   }
 
   private topicMatches(pattern: string, topic: string): boolean {

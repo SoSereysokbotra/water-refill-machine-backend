@@ -9,11 +9,12 @@ import {
   MachinesService,
 } from './application';
 import { FleetMqttConsumer, FleetOutboxHandlers, MachinesController } from './interface';
+import { DeviceHeartbeatController } from './interface/device-heartbeat.controller';
 
 // Global so other contexts get public ports without importing Fleet's module file
 @Global()
 @Module({
-  controllers: [MachinesController],
+  controllers: [MachinesController, DeviceHeartbeatController],
   providers: [
     { provide: 'Clock', useClass: SystemClock },
     MachinesService,
