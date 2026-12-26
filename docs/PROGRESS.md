@@ -11,8 +11,8 @@
 |---|---|
 | **Current phase** | **Phase 3.5: Early pilot 🟦** (laptop pilot running; ESP32 payment check passed 2026-11-17; weekly log open). Phase 3 needs STM32-reboot + 2 h offline check |
 | **Next action** | Phase 9 server part (`readmePhase9.md`, needs a card/servers); pilot weekly notes; STM32 UART |
-| **Last updated** | 2026-11-30 by Claude |
-| **Last commit** | `15c0467` (merge of `feat/phase-3.5-pilot`) |
+| **Last updated** | 2026-12-26 |
+| **Last implementation commit** | `af1828f` (FC41D device HTTPS support) |
 
 ### Before Phase 0 (prototype, already working)
 - ✅ Prototype backend (`backend-prototype/`): ABA sandbox KHQR payment tested end to end with the ABA simulator app
@@ -187,6 +187,33 @@ Add a new note at the top at the end of every session.
 **Needs from a person**
 - … / None
 ```
+
+---
+
+### 2026-12-26: Phase 3.5 (in progress) — FC41D device HTTPS API
+
+**Done this session**
+- Traced the ESP32 firmware, NestJS API and dashboard. The STM32 link uses wired UART, the device cloud link uses MQTT over TLS through EMQX, and the dashboard and ABA PayWay use HTTP APIs with HTTPS in the deployed design. The laptop pilot uses EMQX for the real ESP32, and local development uses Mosquitto.
+- Reviewed the Quectel FC41D AT Commands Manual v1.0. It documents Wi-Fi, BLE and MQTT over TLS controlled by serial commands. Using the FC41D for connectivity would require host firmware for its AT interface and a hardware integration check.
+- The project owner confirmed the FC41D replaces the ESP32 and the device uses HTTP requests.
+- Implemented the approved C2.1 device HTTPS API for QR creation, payment polling, dispense acknowledgement and heartbeat/config. Private per-machine keys enroll only the selected machines in HTTP. MQTT remains available for other machines. The loopback HTTP test with mock PayWay and the existing MQTT payment test passed.
+
+**Not finished / next steps** (in order)
+1. Hardware team: use the [FC41D integration guide](04-Cloud-and-Payment/fc41d-device-https.md) to verify the real module against an HTTPS staging endpoint and run the ABA sandbox flow.
+2. Continue the pilot log and the pending STM32 reboot and two-hour offline checks.
+
+**Changed from the plan**
+- Added the FC41D device HTTPS contract in C2.1 alongside the existing MQTT transport.
+
+**Known issues / bugs**
+- The FC41D HTTPS integration still needs hardware confirmation. The four HTTP routes cover the approved contract. MQTT cancellation, standalone faults and config acknowledgements do not have standalone HTTP routes.
+
+**How to run / test**
+- `pnpm --filter @wrm/api exec vitest run test/device-http.e2e.spec.ts test/payment-flow.e2e.spec.ts` with local PostgreSQL, Redis and Mosquitto → three tests passed, including MQTT isolation for an HTTP-enrolled machine. No FC41D hardware test was run.
+- The full API suite passed (42 files, 282 tests). The API build, typecheck, lint on changed TypeScript files, and dependency boundaries also passed.
+
+**Needs from a person**
+- See sections 4 and 5 for the pending STM32 confirmation and hardware checks.
 
 ---
 
