@@ -454,6 +454,19 @@ Field rules:
 - `transaction/ack rejected`: **permanent** — the device deletes the outcome, increments `rejected_outcomes`. The backend has already stored the outcome in `dispense_rejections`.
 - **Backward compatibility:** prototype payloads (`{volume_ml}` without `v`) accepted until Phase 10.
 
+### C2.1 Device HTTPS contract v1 (FC41D)
+
+The FC41D acts as the device's HTTP client over Wi-Fi. Each request carries `X-Machine-Id` and `Authorization: Bearer <device-key>`. The backend binds the key to one machine ID using `DEVICE_API_KEYS`. Configuring an ID there switches that machine's device traffic to HTTP. Other machines can continue on MQTT. Use HTTPS through Caddy outside local testing. See the [FC41D integration guide](fc41d-device-https.md) for the wire contract and bench checks.
+
+| Method and path | Request | Success response |
+|---|---|---|
+| `POST /v1/device/payments` | C2 `pay/request` | C2 `pay/qr` fields plus `status: "pending"`, or current status without QR fields on replay |
+| `GET /v1/device/payments/:tranId` | — | `{ v:1, request_id, tran_id, status }` |
+| `POST /v1/device/payments/:tranId/outcome` | C2 `transaction` | C2 `transaction/ack` |
+| `POST /v1/device/heartbeat` | C2 v1 `heartbeat` | `{ v:1, config }` using the C2 `config` fields |
+
+The HTTP status polling reads the persisted payment state. PayWay verification still runs in the backend. Only payment state `paid` authorizes dispense, and only for the active transaction and once per transaction.
+
 ## C3 UART contract v1 (ESP32 ↔ STM32)
 
 Text lines, `\n`-terminated, 115200 8N1. `<fault>` values from C8.

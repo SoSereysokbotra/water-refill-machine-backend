@@ -3,6 +3,7 @@ import { ConfigService } from '../../platform/config/config.service';
 import { SweepsScheduler } from '../../platform/sweeps/sweeps.scheduler';
 import { SystemClock, TranIdGenerator } from '../../shared-kernel';
 import { PAYMENTS_REFUND_MONITORING } from './application/public/refund-monitoring.port';
+import { DevicePaymentsController } from './interface/http/device-payments.controller';
 import {
   CancelPaymentHandler,
   CloseAbaTransactionHandler,
@@ -39,7 +40,7 @@ import {
 
 @Global()
 @Module({
-  controllers: [PaymentsController, RefundCasesController],
+  controllers: [PaymentsController, RefundCasesController, DevicePaymentsController],
   providers: [
     TranIdGenerator,
     {

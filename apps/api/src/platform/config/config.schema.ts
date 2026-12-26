@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+const deviceKeysSchema = z.record(z.string().regex(/^WRM-\d{3,6}$/), z.string().regex(/^[A-Za-z0-9_-]{32,128}$/));
+
 export const configSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   APP_ENV: z.enum(['local', 'staging', 'production']).default('local'),
@@ -16,6 +18,23 @@ export const configSchema = z.object({
   MQTT_PASSWORD: z.string().default('password123'),
   MQTT_CA_FILE: z.string().optional(),
   MQTT_SHARED_GROUP: z.string().default('backend'),
+  DEVICE_API_KEYS: z.string().default('{}').transform((value, ctx) => {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(value);
+    } catch {
+      raw = null;
+    }
+    const result = deviceKeysSchema.safeParse(raw);
+    if (!result.success || new Set(Object.values(result.data)).size !== Object.keys(result.data).length) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Expected a JSON object with machine IDs and distinct 32–128 character base64url keys',
+      });
+      return z.NEVER;
+    }
+    return result.data;
+  }),
   // Shutdown: how long MQTT handlers and queue jobs may finish before being cut (production: 10000)
   SHUTDOWN_GRACE_MS: z.coerce.number().int().min(0).default(1500),
   // Worker re-registers the sweep schedules this often (recovers from Redis data loss without a restart)
