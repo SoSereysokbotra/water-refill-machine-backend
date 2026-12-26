@@ -12,6 +12,5 @@ docs_archive_all_60
 firmware
 esp32-gateway
 backend
-backend-prototype
 infra
 *.md

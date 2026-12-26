@@ -193,6 +193,7 @@ Add a new note at the top at the end of every session.
 ### 2026-12-26: Phase 3.5 (in progress) — FC41D device HTTPS API
 
 **Done this session**
+- Removed the retired Node.js prototype and updated the current setup instructions to use the NestJS API in `apps/api`. The API build passed after removal. Historical phase notes still refer to the prototype as it existed at the time.
 - Traced the ESP32 firmware, NestJS API and dashboard. The STM32 link uses wired UART, the device cloud link uses MQTT over TLS through EMQX, and the dashboard and ABA PayWay use HTTP APIs with HTTPS in the deployed design. The laptop pilot uses EMQX for the real ESP32, and local development uses Mosquitto.
 - Reviewed the Quectel FC41D AT Commands Manual v1.0. It documents Wi-Fi, BLE and MQTT over TLS controlled by serial commands. Using the FC41D for connectivity would require host firmware for its AT interface and a hardware integration check.
 - The project owner confirmed the FC41D replaces the ESP32 and the device uses HTTP requests.

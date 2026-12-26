@@ -4,7 +4,7 @@ Backend and documentation for the IoT Water Refill Machine: QR payment (ABA PayW
 
 | Folder | Contents |
 |---|---|
-| [backend-prototype/](backend-prototype/) | Prototype Node.js payment server (ABA PayWay KHQR). See [backend-prototype/README.md](backend-prototype/README.md) |
+| [apps/api/](apps/api/) | NestJS backend for ABA PayWay, machine connectivity, and fleet operations |
 | [firmware/esp32-gateway/](firmware/esp32-gateway/) | ESP32 WROOM-32 gateway firmware (PlatformIO). See [firmware/esp32-gateway/README.md](firmware/esp32-gateway/README.md) |
 | [docs/](docs/) | Project documentation (hardware, firmware, backend, testing, operations) |
 
@@ -12,11 +12,17 @@ Backend and documentation for the IoT Water Refill Machine: QR payment (ABA PayW
 
 **Existing ESP32 machines** — see the [STM32–ESP32 UART guide](docs/04-Cloud-and-Payment/stm32-qr-payment-integration.md).
 
-## Quick start (Prototype)
+## Run the backend locally
 
-```bash
-cd backend-prototype
-npm install
-cp .env.example .env   # PAYWAY_MODE=mock works without ABA credentials
-npm run dev            # open http://localhost:3000/dev
+```powershell
+pnpm install
+if (-not (Test-Path apps/api/.env)) {
+  Copy-Item apps/api/.env.example apps/api/.env
+}
+docker compose -f infra/docker-compose.yml up -d --wait
+pnpm --filter @wrm/api db:deploy
+pnpm --filter @wrm/api db:seed
+pnpm --filter @wrm/api exec tsx --env-file=.env src/main.ts
 ```
+
+The example environment uses mock PayWay. Open `http://localhost:3000/dev` to exercise the local payment flow.

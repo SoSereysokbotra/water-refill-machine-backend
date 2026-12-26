@@ -35,7 +35,7 @@ Update `docs/PROGRESS.md`, even if the phase isn't finished:
 - Subject: imperative, capitalised, no prefix. Examples: `Add payment aggregate`, `Fix expiry sweep grace boundary`. **No** `feat:` / `fix:` prefixes.
 - **No `Co-Authored-By` lines and no AI attribution** in commits or PRs.
 - Commit or push **only when the user asks**.
-- **Never commit:** `backend-prototype/.env`, any `.env`, `firmware/esp32-gateway/include/secrets.h`, keys or passwords, `docs_archive_all_60/`, `docs/SRS.md` (old duplicate of the SRS).
+- **Never commit:** any `.env`, `firmware/esp32-gateway/include/secrets.h`, keys or passwords, `docs_archive_all_60/`, `docs/SRS.md` (old duplicate of the SRS).
 
 ## 5. Secrets
 
@@ -47,7 +47,7 @@ Update `docs/PROGRESS.md`, even if the phase isn't finished:
 
 | Path | What it is |
 |---|---|
-| `backend-prototype/` | Prototype backend (Node.js, Express, mqtt). `npm run dev`, `npm test` |
+| `apps/api/` | NestJS backend for payments, fleet, and device MQTT/HTTPS |
 | `firmware/esp32-gateway/` | ESP32 WROOM-32 firmware (PlatformIO) |
 | `certs/emqxsl-ca.crt` | EMQX Cloud CA certificate (public) |
 | `docs/` | All documentation; index in `docs/README.md` |

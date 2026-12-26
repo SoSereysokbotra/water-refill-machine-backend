@@ -224,5 +224,3 @@ Follow these steps when testing with physical hardware:
    - Press `D` in ESP32 serial monitor (or STM32 sends `DONE,<tran_id>,502,504`).
    - Backend receives `transaction`, saves dispense to PostgreSQL, and returns `transaction/ack`.
    - ESP32 serial monitor confirms `transaction/ack for <tran_id>: ok`.
-5. **Stop Prototype Backend**:
-   - Once the manual hardware verification passes on the new backend, decommission and stop the Node.js prototype in `backend-prototype/`.

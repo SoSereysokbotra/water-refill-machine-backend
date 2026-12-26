@@ -129,7 +129,6 @@ water-refill-machine/
 │   │   └── generated/wrm_contract.h    C header for firmware (C9)
 │   └── tsconfig/
 ├── firmware/esp32-gateway/
-├── backend-prototype/                  (renamed from backend/; deleted after Phase 3)
 ├── infra/ { docker-compose.yml, docker-compose.prod.yml, Caddyfile, mosquitto/, scripts/, load/ }
 ├── docs/ { adr/, ... }
 ├── .github/workflows/ { ci.yml, deploy.yml }
@@ -1222,7 +1221,7 @@ Request formats and signing: **C10**. Codes come from the PayWay docs used by th
 **Goal:** full payment lifecycle on the new backend, including late-payment detection; dispense outcomes recorded and acknowledged; prototype retired.
 **Implements:** Architecture §4, §6, §7, §9, §10.3–10.4, §17 (Pay, Confirm, Expiry, Reconcile); Plan C1 (payment part), C2, C4, C5, C6, C7, D2, D3, D5, D6 (minimal), D7.
 **Needs before starting:** Phase 1 done; ABA sandbox keys in `apps/api/.env` (ask the backend owner — never commit); EMQX test user for the backend; for the cut-over, a person with the ESP32 board and the ABA simulator app.
-**Read before starting:** Phase 1 handoff note; Architecture §4, §6, §7, §9, §10.3–10.4, §17; Plan C1, C2, C4–C7, **C10**, D2, D3, D5–D7; `backend-prototype/src/payway.js`, `backend-prototype/src/mqtt.js`, `backend-prototype/test/mqtt-flow.test.js`; `firmware/esp32-gateway/src/main.cpp` + README.
+**Read before starting:** Phase 1 handoff note; Architecture §4, §6, §7, §9, §10.3–10.4, §17; Plan C1, C2, C4–C7, **C10**, D2, D3, D5–D7; the prototype sources and tests from Git history; `firmware/esp32-gateway/src/main.cpp` + README.
 
 **Tasks**
 1. **Contracts:** `pay/request`, `pay/cancel`, `pay/qr`, `pay/status`, `transaction`, `transaction/ack` (+ legacy payload).
